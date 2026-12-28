@@ -80,7 +80,9 @@ const [peerOne, peerTwo, old, target] = endpoints;
 function inspect() {
   const set = cluster.status().defaultReplicaSet;
   const members = {};
-  for (const [label, member] of Object.entries(set.topology)) {
+  // Shell 8.0.36 exposes native dictionaries whose entries() can be empty.
+  for (const label of Object.keys(set.topology)) {
+    const member = set.topology[label];
     const key = (member.address || label).toLowerCase();
     if (members[key] || !endpoints.includes(key) || member.status !== 'ONLINE') throw new Error('Unexpected or unhealthy MySQL member: ' + key);
     members[key] = member;
@@ -93,6 +95,8 @@ function inspect() {
   }
   return members;
 }
+// Shell 8.4 removed the per-operation interactive option.
+shell.options.useWizards = false;
 shell.connect(options[0]);
 let cluster = dba.getCluster(clusterName);
 let members = inspect();
@@ -115,14 +119,14 @@ function verifyRouter() {
 }
 verifyRouter();
 if (phase !== 'check' && !members[target]) {
-  const config = { clusterAdmin: options[3].user, restart: true, interactive: false };
+  const config = { clusterAdmin: options[3].user, restart: true };
   try {
     dba.configureInstance(options[3], Object.assign({}, config, { clusterAdminPassword: options[3].password }));
   } catch (error) {
     if (!/already exists|clusterAdminPassword is not allowed/.test(String(error.message))) throw error;
     dba.configureInstance(options[3], config);
   }
-  cluster.addInstance(options[3], { recoveryMethod: 'clone', waitRecovery: 2, interactive: false });
+  cluster.addInstance(options[3], { recoveryMethod: 'clone' });
   members = inspect();
 }
 if (phase !== 'check') {
@@ -136,7 +140,7 @@ if (phase !== 'check') {
   } finally { replica.close(); }
   members = inspect();
   if (phase === 'finish' && members[old]) {
-    cluster.removeInstance(options[2], { interactive: false });
+    cluster.removeInstance(options[2]);
     members = inspect();
     verifyRouter();
   }

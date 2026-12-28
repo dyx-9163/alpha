@@ -128,7 +128,8 @@ func (work replacement) replaceRedis(ctx context.Context, log installerkit.Logge
 		}
 		installer := redis.NewInstaller(work.remote)
 		safeLog := maskedLogger{base: log, secret: work.redisSecret}
-		if err := installer.InstallBinariesWithLanguage(ctx, p.target, work.redisBundle, port, work.redisSecret, safeLog, ""); err != nil {
+		// The replica configuration edits redis.conf and restarts the data unit.
+		if err := installer.Install(ctx, p.target, work.redisBundle, port, work.redisSecret, safeLog); err != nil {
 			return errRedis
 		}
 		if err := installer.ConfigureSentinelNode(ctx, p.target, redis.SentinelNodeConfig{

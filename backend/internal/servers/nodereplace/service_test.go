@@ -226,6 +226,15 @@ func newFakeRemote() *fakeRemote {
 }
 
 func (f *fakeRemote) UploadFile(_ context.Context, server store.Server, local, remote string, _ os.FileMode) error {
+	if strings.HasSuffix(remote, "/install-redis.sh") {
+		script, err := os.ReadFile(local)
+		if err != nil {
+			return err
+		}
+		if !strings.Contains(string(script), "writing Redis configuration") || !strings.Contains(string(script), "writing Redis systemd unit") {
+			return errRedis
+		}
+	}
 	if strings.HasSuffix(remote, "replace-secondary-cluster.sh") {
 		bytes, err := os.ReadFile(local)
 		if err != nil {
