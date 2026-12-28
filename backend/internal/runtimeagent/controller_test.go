@@ -225,6 +225,7 @@ type controllerTestRunner struct {
 	mu             sync.Mutex
 	pods           map[string]bool
 	blockedService string
+	blockedOnce    sync.Once
 	blocked        chan struct{}
 	released       chan struct{}
 	cancelled      map[string]int
@@ -265,10 +266,8 @@ func (r *controllerTestRunner) Run(ctx context.Context, name string, args ...str
 		blocked := service != "" && service == r.blockedService
 		r.mu.Unlock()
 		if blocked {
-			select {
-			case r.blocked <- struct{}{}:
-			default:
-			}
+			// The controller can reach this barrier before AcceptDeployment returns.
+			r.blockedOnce.Do(func() { close(r.blocked) })
 			select {
 			case <-ctx.Done():
 				r.mu.Lock()
@@ -425,6 +424,23 @@ func currentCondition(state DeploymentState) DeploymentCondition {
 		}
 	}
 	return DeploymentCondition{}
+}
+
+func TestControllerRunnerRemembersBlockBeforeWaiterStarts(t *testing.T) {
+	runner := newControllerTestRunner()
+	runner.blockedService = "permission"
+	close(runner.released)
+	// Force both runs to reach the barrier before the test starts listening.
+	for i := 0; i < 2; i++ {
+		if _, err := runner.Run(context.Background(), "docker", "run", "--label", "aifar.service=permission", "--name", "pod"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	select {
+	case <-runner.blocked:
+	default:
+		t.Fatal("late waiter missed the blocked service notification")
+	}
 }
 
 func TestControllersDoNotBlockDifferentServices(t *testing.T) {
