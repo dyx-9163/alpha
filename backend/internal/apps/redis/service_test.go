@@ -40,6 +40,11 @@ func (f *fakeStore) ListServers() ([]store.Server, error) {
 	return out, nil
 }
 
+func (s *fakeStore) UpdateAppInstanceStatus(v store.AppInstance) error {
+	_, err := s.SaveAppInstance(v)
+	return err
+}
+
 func (f *fakeStore) SaveAppInstance(v store.AppInstance) (store.AppInstance, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

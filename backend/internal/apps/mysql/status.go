@@ -220,7 +220,7 @@ func (s Service) markInnoDBClusterPrimary(instance store.AppInstance, primaryEnd
 		if candidate.Topology == "" {
 			candidate.Topology = "innodb-cluster"
 		}
-		if _, err := s.store.SaveAppInstance(candidate); err != nil {
+		if err := s.store.UpdateAppInstanceStatus(candidate); err != nil {
 			return err
 		}
 	}
@@ -264,7 +264,7 @@ func (s Service) markInnoDBClusterStarted(instance store.AppInstance, primaryEnd
 		if candidate.Topology == "" {
 			candidate.Topology = "innodb-cluster"
 		}
-		if _, err := s.store.SaveAppInstance(candidate); err != nil {
+		if err := s.store.UpdateAppInstanceStatus(candidate); err != nil {
 			return err
 		}
 	}
@@ -285,8 +285,7 @@ func (s Service) markInstanceStatus(instance store.AppInstance, status string, d
 	data, _ := json.Marshal(metadata)
 	instance.Metadata = string(data)
 	instance.Status = status
-	_, err := s.store.SaveAppInstance(instance)
-	return err
+	return s.store.UpdateAppInstanceStatus(instance)
 }
 
 func clearRecoveredInstallFailure(metadata map[string]any, status string) {

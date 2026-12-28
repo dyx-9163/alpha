@@ -38,6 +38,11 @@ func (f *fakeStore) GetServer(id string, includeSecret bool) (store.Server, erro
 	return f.servers[id], nil
 }
 
+func (s *fakeStore) UpdateAppInstanceStatus(v store.AppInstance) error {
+	_, err := s.SaveAppInstance(v)
+	return err
+}
+
 func (f *fakeStore) SaveAppInstance(v store.AppInstance) (store.AppInstance, error) {
 	now := time.Now()
 	if v.ID == "" {

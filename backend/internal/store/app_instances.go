@@ -11,6 +11,21 @@ import (
 
 var ErrAppInstanceConflict = errors.New("app instance changed concurrently")
 
+// UpdateAppInstanceStatus discards obsolete probe results. A check can finish
+// after replacement, deletion, or a metadata change on a retained member.
+// Never upsert or change ownership here, even on a failed check.
+func (s *Store) UpdateAppInstanceStatus(v AppInstance) error {
+	now := time.Now().UTC()
+	if !now.After(v.UpdatedAt) {
+		now = v.UpdatedAt.Add(time.Millisecond)
+	}
+	_, err := s.db.Exec(`update app_instances set status=?,metadata=?,updated_at=?,
+		topology=case when topology='' then ? else topology end
+		where id=? and server_id=? and updated_at=?`,
+		v.Status, v.Metadata, now, v.Topology, v.ID, v.ServerID, v.UpdatedAt)
+	return err
+}
+
 func (s *Store) SaveAppInstance(v AppInstance) (AppInstance, error) {
 	now := time.Now().UTC()
 	if v.ID == "" {

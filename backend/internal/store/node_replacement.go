@@ -86,6 +86,11 @@ func (s *Store) CompleteNodeReplacement(source, target, mysqlClusterID string, r
 		if record.ExpectedServerID == record.ServerID {
 			continue
 		}
+		// Invalidate the previous owner's current health in the same commit.
+		// Historical samples remain available for diagnostics.
+		if _, err := tx.Exec(`delete from status_snapshots where scope='app.instance' and resource_id=?`, record.InstanceID); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`update app_cluster_members set server_id=?,updated_at=?,
 			metadata=case when ?='' then metadata else json_set(metadata,'$.endpoint',?) end
 			where instance_id=? and server_id=?`,

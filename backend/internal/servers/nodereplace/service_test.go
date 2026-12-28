@@ -13,11 +13,78 @@ import (
 	"time"
 
 	"aifar-deployment/backend/internal/adapter"
+	"aifar-deployment/backend/internal/apps/nacos"
+	"aifar-deployment/backend/internal/apps/redis"
 	"aifar-deployment/backend/internal/store"
 	"aifar-deployment/backend/internal/worker"
 )
 
 const fakeSecret = "test-secret.123"
+
+type stoppedRemote struct{ *fakeRemote }
+
+func (stoppedRemote) Run(context.Context, store.Server, string) (adapter.CommandResult, error) {
+	return adapter.CommandResult{}, errors.New("retired service is stopped")
+}
+
+type checkLog struct{}
+
+func (checkLog) Info(string, ...any)  {}
+func (checkLog) Error(string, ...any) {}
+
+func TestReplacementRejectsLateCollectorWrites(t *testing.T) {
+	data := replacementFixture(t)
+	service := New(data, newFakeRemote())
+	plan, err := service.Plan("s3", "s4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The collector lists instances before scheduling its remote checks.
+	// Commit between the list and the checks to force the stale interleaving.
+	old, err := data.ListAppInstances()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := store.StatusSnapshot{Scope: "app.instance", ResourceID: "redis-s3", ServerID: "s3", Status: "failed"}
+	if _, _, err := data.UpsertStatusSnapshot(snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if task := runReplacement(t, service, plan); task.Status != "success" {
+		t.Fatal(task.Error)
+	}
+	remote := stoppedRemote{newFakeRemote()}
+	for _, prior := range old {
+		if prior.App != "nacos" && prior.ID != "redis-s3" {
+			continue
+		}
+		server, err := data.GetServer(prior.ServerID, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := data.GetAppInstance(prior.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if prior.App == "nacos" {
+			_, err = nacos.NewService(data, remote).Check(context.Background(), nacos.CheckRequest{Instance: prior, Server: server}, checkLog{}, nil)
+		} else {
+			_, err = redis.NewService(data, remote).Check(context.Background(), redis.CheckRequest{Instance: prior, Server: server, Actor: "collector"}, checkLog{}, nil)
+		}
+		if err == nil {
+			t.Fatal("expected stopped-service probe to fail")
+		}
+		got, err := data.GetAppInstance(prior.ID)
+		if err != nil || got.ServerID != want.ServerID || got.Metadata != want.Metadata || got.Status != want.Status {
+			t.Errorf("%s stale check changed committed record: server=%s want=%s err=%v", prior.ID, got.ServerID, want.ServerID, err)
+		}
+	}
+	if _, err := data.GetStatusSnapshot(snapshot.Scope, snapshot.ResourceID); !store.IsNotFound(err) {
+		t.Errorf("old snapshot survived replacement: %v", err)
+	}
+	if _, _, err := data.UpsertStatusSnapshot(snapshot); !errors.Is(err, store.ErrAppInstanceConflict) {
+		t.Errorf("late snapshot not rejected: %v", err)
+	}
+}
 
 func TestReplaceWorkerCommitsOnlyAfterAllComponentsAndCanResume(t *testing.T) {
 	data := replacementFixture(t)

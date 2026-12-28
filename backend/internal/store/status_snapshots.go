@@ -81,13 +81,29 @@ func (s *Store) UpsertStatusSnapshot(snapshot StatusSnapshot) (StatusSnapshot, b
 	} else {
 		snapshot.Version = current.Version
 	}
-	_, err = s.db.Exec(`insert into status_snapshots(scope,resource_id,server_id,status,payload,last_error,version,collected_at,updated_at)
-		values(?,?,?,?,?,?,?,?,?)
+	// Check ownership in the write itself: replacement can commit after the
+	// read above, including while a timed-out probe is finishing.
+	result, err := s.db.Exec(`insert into status_snapshots(scope,resource_id,server_id,status,payload,last_error,version,collected_at,updated_at)
+		select ?,?,?,?,?,?,?,?,?
+		where ? <> 'app.instance' or not exists (
+			select 1 from app_instances where id=? and server_id<>?
+		)
 		on conflict(scope,resource_id) do update set
 		server_id=excluded.server_id,status=excluded.status,payload=excluded.payload,last_error=excluded.last_error,
 		version=excluded.version,collected_at=excluded.collected_at,updated_at=excluded.updated_at`,
-		snapshot.Scope, snapshot.ResourceID, snapshot.ServerID, snapshot.Status, snapshot.Payload, snapshot.LastError, snapshot.Version, snapshot.CollectedAt, snapshot.UpdatedAt)
-	if err == nil && changed {
+		snapshot.Scope, snapshot.ResourceID, snapshot.ServerID, snapshot.Status, snapshot.Payload, snapshot.LastError, snapshot.Version, snapshot.CollectedAt, snapshot.UpdatedAt,
+		snapshot.Scope, snapshot.ResourceID, snapshot.ServerID)
+	if err != nil {
+		return snapshot, false, err
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return snapshot, false, err
+	}
+	if rows == 0 {
+		return snapshot, false, ErrAppInstanceConflict
+	}
+	if changed {
 		_, err = s.db.Exec(`insert into status_snapshot_history(scope,resource_id,server_id,status,payload,last_error,version,collected_at,created_at)
 			values(?,?,?,?,?,?,?,?,?)`,
 			snapshot.Scope, snapshot.ResourceID, snapshot.ServerID, snapshot.Status, snapshot.Payload, snapshot.LastError, snapshot.Version, snapshot.CollectedAt, time.Now())

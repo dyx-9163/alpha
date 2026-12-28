@@ -208,8 +208,7 @@ func (s Service) markRedisSentinelRuntimeStatus(instance store.AppInstance, role
 	data, _ := json.Marshal(metadata)
 	instance.Metadata = string(data)
 	instance.Status = status
-	_, err := s.store.SaveAppInstance(instance)
-	return err
+	return s.store.UpdateAppInstanceStatus(instance)
 }
 
 func (s Service) ensureRedisServiceAccess(ctx context.Context, server store.Server, instance store.AppInstance, log Logger) error {
@@ -473,7 +472,7 @@ func (s Service) markRedisSentinelMaster(instance store.AppInstance, checkedRole
 		}
 		data, _ := json.Marshal(metadata)
 		candidate.Metadata = string(data)
-		if _, err := s.store.SaveAppInstance(candidate); err != nil {
+		if err := s.store.UpdateAppInstanceStatus(candidate); err != nil {
 			return err
 		}
 	}
@@ -706,8 +705,7 @@ func (s Service) markRedisInstanceStatus(instance store.AppInstance, status, rol
 	data, _ := json.Marshal(metadata)
 	instance.Metadata = string(data)
 	instance.Status = status
-	_, err := s.store.SaveAppInstance(instance)
-	return err
+	return s.store.UpdateAppInstanceStatus(instance)
 }
 
 func (s Service) markInstanceStatus(instance store.AppInstance, status string, details map[string]any) error {

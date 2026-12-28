@@ -19,6 +19,7 @@ type Store interface {
 	GetServer(id string, includeSecret bool) (store.Server, error)
 	ListAppInstances() ([]store.AppInstance, error)
 	SaveAppInstance(v store.AppInstance) (store.AppInstance, error)
+	UpdateAppInstanceStatus(v store.AppInstance) error
 	DeleteAppInstance(id string) error
 }
 
@@ -298,8 +299,7 @@ func (s Service) markInstanceStatus(instance store.AppInstance, status string, d
 	metadataJSON, _ := json.Marshal(metadata)
 	instance.Status = status
 	instance.Metadata = string(metadataJSON)
-	_, err := s.store.SaveAppInstance(instance)
-	return err
+	return s.store.UpdateAppInstanceStatus(instance)
 }
 
 func instancePort(instance store.AppInstance) int {

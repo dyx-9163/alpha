@@ -1053,6 +1053,11 @@ func (s *backupFakeStore) GetAppInstance(id string) (store.AppInstance, error) {
 	}
 	return s.instance, nil
 }
+func (s *backupFakeStore) UpdateAppInstanceStatus(v store.AppInstance) error {
+	_, err := s.SaveAppInstance(v)
+	return err
+}
+
 func (s *backupFakeStore) SaveAppInstance(v store.AppInstance) (store.AppInstance, error) {
 	return v, nil
 }
