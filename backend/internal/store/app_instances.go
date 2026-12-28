@@ -19,10 +19,14 @@ func (s *Store) UpdateAppInstanceStatus(v AppInstance) error {
 	if !now.After(v.UpdatedAt) {
 		now = v.UpdatedAt.Add(time.Millisecond)
 	}
+	// Older cluster inserts stored Go's process-local " m=..." suffix.
+	// SQLite drops it on scan. Compare the full wall time, including nanoseconds.
 	_, err := s.db.Exec(`update app_instances set status=?,metadata=?,updated_at=?,
 		topology=case when topology='' then ? else topology end
-		where id=? and server_id=? and updated_at=?`,
-		v.Status, v.Metadata, now, v.Topology, v.ID, v.ServerID, v.UpdatedAt)
+		where id=? and server_id=? and
+		case when instr(updated_at,' m=')>0 then substr(updated_at,1,instr(updated_at,' m=')-1)
+		     else updated_at end = ?`,
+		v.Status, v.Metadata, now, v.Topology, v.ID, v.ServerID, v.UpdatedAt.Round(0).String())
 	return err
 }
 

@@ -3,7 +3,32 @@ package store
 import (
 	"errors"
 	"testing"
+	"time"
 )
+
+func TestUpdateAppInstanceStatusLegacyClusterTimestamp(t *testing.T) {
+	db := openTestStore(t)
+	v, err := db.SaveAppInstance(AppInstance{App: "mysql", ServerID: "target", Status: "installed", Metadata: "{}"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stamp := range []any{time.Now(), "2026-12-28 22:56:09.458760023 +0800 CST m=+146.535040764"} {
+		if _, err := db.db.Exec("update app_instances set updated_at=? where id=?", stamp, v.ID); err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := db.GetAppInstance(v.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		loaded.Status = "running"
+		if err := db.UpdateAppInstanceStatus(loaded); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := db.GetAppInstance(v.ID); err != nil || got.Status != "running" || got.UpdatedAt.Equal(loaded.UpdatedAt) {
+			t.Errorf("fresh check discarded for %v (loaded %v): %v", stamp, loaded.UpdatedAt, err)
+		}
+	}
+}
 
 func TestUpdateAppInstanceStatusFencesLateChecks(t *testing.T) {
 	db := openTestStore(t)

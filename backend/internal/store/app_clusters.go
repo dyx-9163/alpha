@@ -12,7 +12,7 @@ func (s *Store) SaveAppClusterDeployment(cluster AppCluster, instances []AppInst
 	if cluster.ID == "" || cluster.App == "" || cluster.Name == "" || len(instances) == 0 || len(instances) != len(members) {
 		return nil, sql.ErrNoRows
 	}
-	now := time.Now()
+	now := time.Now().UTC()
 	if cluster.CreatedAt.IsZero() {
 		cluster.CreatedAt = now
 	}
