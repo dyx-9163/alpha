@@ -125,6 +125,8 @@ func (s Service) Install(ctx context.Context, req InstallRequest, resources []st
 		clusterID = store.NewID("nacos_cluster")
 	}
 	installer := NewInstaller(s.remote)
+	installer.schema = &schemaInit{}
+	installer.language = req.Language
 	recorder, _ := log.(stepRecorder)
 	steps := nacosInstallSteps(copy)
 	failures := taskrun.RunTargets(ctx, targets, req.Concurrency, func(target string) error {

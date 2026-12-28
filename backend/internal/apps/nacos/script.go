@@ -6,6 +6,7 @@ import (
 	"text/template"
 
 	"aifar-deployment/backend/internal/installer/installerkit"
+	"aifar-deployment/backend/internal/installer/selinux"
 )
 
 //go:embed templates/install.sh
@@ -18,7 +19,8 @@ var uninstallScriptTemplate string
 var checkScriptTemplate string
 
 var nacosScriptFuncs = template.FuncMap{
-	"shq": installerkit.ShellQuote,
+	"serviceExecutable": selinux.ServiceExecutable,
+	"shq":               installerkit.ShellQuote,
 }
 
 type NacosClusterNode struct {
@@ -29,6 +31,7 @@ type NacosClusterNode struct {
 }
 
 type InstallScriptRequest struct {
+	VerifyOnly         bool
 	Version            string
 	Mode               string
 	WorkDir            string

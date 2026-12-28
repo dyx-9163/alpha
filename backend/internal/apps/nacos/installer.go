@@ -7,8 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
+	"aifar-deployment/backend/internal/i18n"
 	"aifar-deployment/backend/internal/installer/installerkit"
 	"aifar-deployment/backend/internal/installer/uploadkit"
 	"aifar-deployment/backend/internal/store"
@@ -18,7 +20,25 @@ type Logger = installerkit.Logger
 type Remote = installerkit.Remote
 
 type Installer struct {
-	remote Remote
+	remote   Remote
+	schema   *schemaInit
+	language string
+}
+
+// A service install shares one gate across its parallel targets. A failed
+// import must fail all targets before any of them starts Nacos.
+type schemaInit struct {
+	once  sync.Once
+	err   error
+	admin sync.Once
+}
+
+func (s *schemaInit) run(init func() error) error {
+	if s == nil {
+		return init()
+	}
+	s.once.Do(func() { s.err = init() })
+	return s.err
 }
 
 func NewInstaller(remote Remote) Installer {
@@ -54,10 +74,7 @@ func (i Installer) install(ctx context.Context, server store.Server, bundle Bund
 	jdkRemote := workDir + "/" + filepath.Base(jdkLocal)
 
 	log.Info("prepare Nacos work directory: %s", workDir)
-	prepare := "mkdir -p "
-	if len(properties) > 0 {
-		prepare = "install -d -m 0700 "
-	}
+	prepare := "install -d -m 0700 "
 	if _, err := i.run(ctx, server, prepare+installerkit.ShellQuote(workDir), log); err != nil {
 		return err
 	}
@@ -101,7 +118,22 @@ func (i Installer) install(ctx context.Context, server store.Server, bundle Bund
 		}
 	}
 
+	if req.Database.Init {
+		if err := i.schema.run(func() error {
+			return i.initializeSchema(ctx, server, req.Database, archiveRemote, deployDir, workDir)
+		}); err != nil {
+			return errors.New(i18n.Text(i.language, "nacos.schemaFailed"))
+		}
+		// Overrides must not import the same schema again.
+		req.Database.Init = false
+	}
+	verifyOnly := false
+	if req.Database.Enabled && i.schema != nil && len(properties) == 0 {
+		verifyOnly = true
+		i.schema.admin.Do(func() { verifyOnly = false })
+	}
 	script, err := installNacosScript(InstallScriptRequest{
+		VerifyOnly:         verifyOnly,
 		Version:            bundle.Version,
 		Mode:               req.Topology,
 		WorkDir:            workDir,
@@ -133,7 +165,7 @@ func (i Installer) install(ctx context.Context, server store.Server, bundle Bund
 	if err := uploadkit.Upload(ctx, i.remote, server, uploadkit.File{
 		LocalPath:      scriptLocal,
 		RemotePath:     scriptRemote,
-		Mode:           0o755,
+		Mode:           0o700,
 		LogMessage:     "upload Nacos installer script",
 		FailureMessage: "upload nacos installer script failed",
 	}, log); err != nil {

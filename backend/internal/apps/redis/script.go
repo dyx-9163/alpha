@@ -30,7 +30,8 @@ var clusterEnableNodeScriptTemplate string
 var clusterBootstrapScriptTemplate string
 
 var redisScriptFuncs = selinux.AddTemplateFuncs(template.FuncMap{
-	"shq": installerkit.ShellQuote,
+	"serviceExecutable": selinux.ServiceExecutable,
+	"shq":               installerkit.ShellQuote,
 })
 
 type standaloneInstallScriptData struct {

@@ -143,6 +143,8 @@ $SUDO rm -f "/etc/systemd/system/$LEGACY_SERVICE_NAME.service"
 $SUDO rm -rf "$MYSQL_BASE"
 $SUDO mkdir -p "$MYSQL_BASE"
 $SUDO cp -a "$MYSQL_SRC"/. "$MYSQL_BASE"/
+{{ serviceExecutable }}
+label_service_executable "$MYSQL_BASE/bin/mysqld"
 
 MYSQL_SHELL_ARCHIVE="$(find "$WORK_DIR/bundle" -maxdepth 1 -type f \( -name 'mysql-shell-*-linux*.tar.xz' -o -name 'mysql-shell-*-linux*.tar.gz' \) | sort | head -n 1)"
 if [ -n "$MYSQL_SHELL_ARCHIVE" ] && [ -f "$MYSQL_SHELL_ARCHIVE" ]; then

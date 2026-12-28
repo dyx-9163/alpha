@@ -44,6 +44,7 @@ const (
 func nacosOptions(params map[string]any, topology string) InstallOptions {
 	port := intParam(params, "port", 8848)
 	databaseSource := normalizeDatabaseSource(stringParam(params, "dbSource", databaseSourceLocal))
+	initDB, explicit := params["initDatabase"]
 	return InstallOptions{
 		Topology:      normalizeTopology(topology),
 		Port:          port,
@@ -64,7 +65,7 @@ func nacosOptions(params map[string]any, topology string) InstallOptions {
 			Name:       stringParam(params, "dbName", "aifar_nacos"),
 			User:       stringParam(params, "dbUser", "root"),
 			Password:   stringParam(params, "dbPassword", ""),
-			Init:       databaseSource != databaseSourceLocal && boolParam(params["initDatabase"]),
+			Init:       databaseSource != databaseSourceLocal && (!explicit || boolParam(initDB)),
 		},
 	}
 }

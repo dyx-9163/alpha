@@ -70,6 +70,8 @@ $SUDO mkdir -p "$INSTALL_ROOT/bin" "$CONFIG_DIR" "$DATA_DIR" "$LOG_DIR" "$RUN_DI
 for bin in redis-server redis-cli redis-benchmark redis-check-aof redis-check-rdb; do
   $SUDO install -m 0755 "$SRC_DIR/src/$bin" "$INSTALL_ROOT/bin/$bin"
 done
+{{ serviceExecutable }}
+label_service_executable "$INSTALL_ROOT/bin/redis-server"
 
 {{if .StartService}}
 echo "writing Redis configuration"

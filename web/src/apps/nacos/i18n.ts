@@ -58,7 +58,7 @@ export const nacosMessages = {
     dbCredentialManual: '手动输入数据库账号',
     dbUser: '数据库用户',
     dbPassword: '数据库密码',
-    initDatabase: '初始化 Nacos SQL',
+    initDatabase: '自动创建 Nacos 数据库并初始化空库',
     portInvalid: '端口必须在 1-65535 之间',
     textRequired: '该配置不能为空'
   },
@@ -105,7 +105,7 @@ export const nacosMessages = {
     dbCredentialManual: 'Enter database account manually',
     dbUser: 'Database user',
     dbPassword: 'Database password',
-    initDatabase: 'Initialize Nacos SQL',
+    initDatabase: 'Create the Nacos database if missing and initialize only an empty database',
     portInvalid: 'Port must be between 1 and 65535',
     textRequired: 'This value is required'
   }
@@ -208,7 +208,7 @@ export function nacosInstallDialogProps(locale?: string, context?: AppInstallDia
         name: 'initDatabase',
         label: copy.initDatabase,
         type: 'switch',
-        defaultValue: false,
+        defaultValue: true,
         visibleWhen: sourceIsNot('dbSource', 'local')
       }
     ]
