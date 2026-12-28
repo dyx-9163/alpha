@@ -750,8 +750,7 @@ func (syncer *managerDiscoverySyncer) RefreshRoutes(ctx context.Context, event E
 					if _, used := manager.routes[port]; used {
 						continue
 					}
-					if server := manager.servers[port]; server != nil {
-						delete(manager.servers, port)
+					if server := manager.detachPortLocked(port); server != nil {
 						serversToStop = append(serversToStop, server)
 					}
 				}
@@ -810,8 +809,7 @@ func (syncer *managerDiscoverySyncer) RefreshRoutes(ctx context.Context, event E
 		if _, used := manager.routes[port]; used {
 			continue
 		}
-		if server := manager.servers[port]; server != nil {
-			delete(manager.servers, port)
+		if server := manager.detachPortLocked(port); server != nil {
 			serversToStop = append(serversToStop, server)
 		}
 	}

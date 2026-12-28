@@ -67,6 +67,11 @@ type ManagerOptions struct {
 	discoveryController        *DiscoveryController
 }
 
+type proxyServer struct {
+	server   *http.Server
+	listener net.Listener
+}
+
 type Manager struct {
 	mu                         sync.RWMutex
 	reconcileMu                sync.Mutex
@@ -78,7 +83,7 @@ type Manager struct {
 	log                        io.Writer
 	specs                      map[string]RuntimeSpec
 	routes                     map[int]proxyRoute
-	servers                    map[int]*http.Server
+	servers                    map[int]*proxyServer
 	routeAttemptNext           uint64
 	next                       map[string]uint64
 	endpoints                  map[string][]endpoint
@@ -162,7 +167,7 @@ func NewManager(options ManagerOptions) *Manager {
 		backgroundCancels:          map[uint64]context.CancelFunc{},
 		specs:                      map[string]RuntimeSpec{},
 		routes:                     map[int]proxyRoute{},
-		servers:                    map[int]*http.Server{},
+		servers:                    map[int]*proxyServer{},
 		next:                       map[string]uint64{},
 		endpoints:                  map[string][]endpoint{},
 		deployments:                map[string]deploymentRuntimeStatus{},
@@ -850,10 +855,10 @@ func (m *Manager) startPort(port int) error {
 		_ = ln.Close()
 		return nil
 	}
-	m.servers[port] = server
+	m.servers[port] = &proxyServer{server: server, listener: ln}
 	m.mu.Unlock()
 	go func() {
-		if err := server.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := server.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
 			logf(m.log, "AIFAR runtime proxy port %d stopped: %v\n", port, err)
 		}
 	}()
@@ -861,10 +866,21 @@ func (m *Manager) startPort(port int) error {
 	return nil
 }
 
+// detachPortLocked releases the socket before another route can see the port
+// as free, even if Serve has not started yet. Drain accepted connections outside m.mu.
+func (m *Manager) detachPortLocked(port int) *http.Server {
+	proxy := m.servers[port]
+	if proxy == nil {
+		return nil
+	}
+	_ = proxy.listener.Close()
+	delete(m.servers, port)
+	return proxy.server
+}
+
 func (m *Manager) stopPort(ctx context.Context, port int) {
 	m.mu.Lock()
-	server := m.servers[port]
-	delete(m.servers, port)
+	server := m.detachPortLocked(port)
 	m.mu.Unlock()
 	if server != nil {
 		_ = server.Shutdown(ctx)

@@ -420,7 +420,17 @@ func TestManagerDiscoveryRouteReplacesListenPortAndAllowsReclaim(t *testing.T) {
 		options.discoveryController = discovery
 	})
 	t.Cleanup(func() { _ = manager.Remove(context.Background(), "admin") })
-	syncer := &managerDiscoverySyncer{manager: manager}
+	// Both swaps must release the listening socket even if draining existing
+	// connections cannot finish until after the original port is reclaimed.
+	drain := make(chan struct{})
+	t.Cleanup(func() { close(drain) })
+	syncer := &managerDiscoverySyncer{
+		manager: manager,
+		shutdownServer: func(server *http.Server) {
+			<-drain
+			shutdownRetiredDiscoveryServer(server)
+		},
+	}
 	portA, portB := freePort(t), freePort(t)
 	if portA == portB {
 		t.Fatal("expected distinct free ports")
