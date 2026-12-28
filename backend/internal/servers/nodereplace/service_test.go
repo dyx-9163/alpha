@@ -86,6 +86,50 @@ func TestReplacementRejectsLateCollectorWrites(t *testing.T) {
 	}
 }
 
+func TestReplacementVerifiesMySQLBeforePublishingHealth(t *testing.T) {
+	data := replacementFixture(t)
+	fake := newFakeRemote()
+	service := New(data, fake)
+	// A collector can record a failed probe on the retired source while
+	// Nacos and Redis are still moving. A resumed plan also sees this metadata.
+	old, err := data.GetAppInstance("mysql-s3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.Status = "failed"
+	old.Metadata = strings.TrimSuffix(old.Metadata, "}") + `,"lastCheck":{"status":"failed","details":{"error":"source stopped"}}}`
+	if _, err := data.SaveAppInstance(old); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := service.Plan("s3", "s4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.failFinalMySQL = true
+	if task := runReplacement(t, service, plan); task.Status != "failed" || !fake.redisStopped {
+		t.Fatalf("missing final health gate: %s %s", task.Status, task.Error)
+	}
+	got, err := data.GetAppInstance(old.ID)
+	if err != nil || got.ServerID != "s3" || got.Status != "failed" {
+		t.Fatalf("published an unverified target: %s %s %v", got.ServerID, got.Status, err)
+	}
+	fake.failFinalMySQL = false
+	if task := runReplacement(t, service, plan); task.Status != "success" {
+		t.Fatal(task.Error)
+	}
+	got, err = data.GetAppInstance(old.ID)
+	if err != nil || got.ServerID != "s4" || got.Status != "running" || strings.Contains(got.Metadata, "source stopped") {
+		t.Fatalf("target inherited source health: %s %s %v", got.ServerID, got.Status, err)
+	}
+	got.Status = "failed"
+	if err := data.UpdateAppInstanceStatus(got); err != nil {
+		t.Fatal(err)
+	}
+	if fresh, err := data.GetAppInstance(old.ID); err != nil || fresh.Status != "failed" {
+		t.Fatalf("real target failure suppressed: %s %v", fresh.Status, err)
+	}
+}
+
 func TestReplaceWorkerCommitsOnlyAfterAllComponentsAndCanResume(t *testing.T) {
 	data := replacementFixture(t)
 	fake := newFakeRemote()
@@ -284,6 +328,7 @@ type fakeRemote struct {
 	redisStopped    bool
 	retainedStopped bool
 	failRedisRetire bool
+	failFinalMySQL  bool
 }
 
 func newFakeRemote() *fakeRemote {
@@ -334,6 +379,9 @@ func (f *fakeRemote) Run(_ context.Context, server store.Server, command string)
 		}
 	case strings.HasPrefix(command, "sh ") && strings.Contains(command, "/replace-secondary-cluster.sh"):
 		script := f.mysqlScripts[strings.Trim(strings.TrimPrefix(command, "sh "), "'")]
+		if strings.Contains(script, `const phase = "verify"`) && f.failFinalMySQL {
+			return result, errMySQL
+		}
 		if strings.Contains(script, `const phase = "finish"`) {
 			f.mysqlMoved = true
 		}

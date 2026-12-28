@@ -50,6 +50,7 @@ type DeleteRequest struct {
 }
 
 type CheckRequest struct {
+	Actor           string
 	Instance        store.AppInstance
 	Server          store.Server
 	Language        string
@@ -729,7 +730,7 @@ func (s Service) Check(ctx context.Context, req CheckRequest, log Logger, target
 
 	if err := step(nextStep, "update-instance", copy.UpdateInstance, func() error {
 		if topology == "innodb-cluster" && primaryEndpoint != "" {
-			return s.markInnoDBClusterPrimary(req.Instance, primaryEndpoint, details)
+			return s.markInnoDBClusterPrimary(req.Instance, primaryEndpoint, details, req.Actor == "collector")
 		}
 		return s.markInstanceStatus(req.Instance, "running", details)
 	}); err != nil {

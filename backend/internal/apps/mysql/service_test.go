@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"aifar-deployment/backend/internal/adapter"
+	"aifar-deployment/backend/internal/apps/registry"
 	"aifar-deployment/backend/internal/store"
 )
 
@@ -380,6 +381,28 @@ func TestServiceLogsClusterNodeCompletionForInnoDBCluster(t *testing.T) {
 	}
 	if strings.Contains(lines, "MySQL standalone installed") {
 		t.Fatalf("cluster install should not log standalone completion:\n%s", lines)
+	}
+}
+
+func TestCollectorMySQLProbeDoesNotInvalidatePeerHealth(t *testing.T) {
+	now := time.Now()
+	primary := mysqlClusterInstance("app-1", "srv-1", "cluster", "10.0.0.1:3306", now)
+	peer := mysqlClusterInstance("app-2", "srv-2", "cluster", "10.0.0.2:3306", now)
+	peer.Status = "failed"
+	instances := []store.AppInstance{primary, peer}
+	s := &fakeStore{instances: instances, credentials: testMySQLCredentials(instances)}
+	module := NewModule(s, &fakeRemote{primaryOutput: "10.0.0.1:3306\n"})
+	for i, instance := range []store.AppInstance{primary, peer} {
+		result, err := module.Check(context.Background(), registry.CheckRequest{
+			Actor: "collector", Instance: instance,
+			Server: store.Server{ID: instance.ServerID, Host: fmt.Sprintf("10.0.0.%d", i+1), DeployDir: "/aifar/apps"},
+		}, registry.RunContext{Log: fakeLogger{}})
+		if err != nil || result.Status != "running" || s.instances[i].Status != "running" {
+			t.Fatalf("member %d did not publish its own health: %v %v", i, result.Status, err)
+		}
+		if i == 0 && s.instances[1] != peer {
+			t.Fatal("primary probe advanced the peer's version before its own probe finished")
+		}
 	}
 }
 

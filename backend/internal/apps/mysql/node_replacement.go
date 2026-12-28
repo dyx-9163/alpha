@@ -118,7 +118,7 @@ function verifyRouter() {
   }
 }
 verifyRouter();
-if (phase !== 'check' && !members[target]) {
+if (phase === 'finish' && !members[target]) {
   const config = { clusterAdmin: options[3].user, restart: true };
   try {
     dba.configureInstance(options[3], Object.assign({}, config, { clusterAdminPassword: options[3].password }));
@@ -134,6 +134,10 @@ if (phase !== 'check') {
   const gtid = session.runSql('SELECT @@GLOBAL.gtid_executed').fetchOne()[0];
   const replica = classic.getSession(options[3]);
   try {
+    if (phase === 'verify') {
+      const local = replica.runSql('SELECT MEMBER_ROLE, MEMBER_STATE FROM performance_schema.replication_group_members WHERE MEMBER_ID = @@GLOBAL.server_uuid').fetchOne();
+      if (!local || local[0] !== 'SECONDARY' || local[1] !== 'ONLINE') throw new Error('Replacement is not an online secondary');
+    }
     if (Number(replica.runSql('SELECT WAIT_FOR_EXECUTED_GTID_SET(?, 120)', [gtid]).fetchOne()[0]) !== 0) {
       throw new Error('MySQL replacement has not caught up');
     }
@@ -144,7 +148,7 @@ if (phase !== 'check') {
     members = inspect();
     verifyRouter();
   }
-  if (!members[target] || (phase === 'finish' && members[old])) throw new Error('MySQL membership verification failed');
+  if (!members[target] || members[old]) throw new Error('MySQL membership verification failed');
 }
 print('MySQL membership verified');
 AIFAR_REPLACE_MYSQL_JS
