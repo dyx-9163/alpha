@@ -26,8 +26,9 @@ cluster-announce-bus-port $((PORT + 10000))
 CONF
 fi
 
-if ! $SUDO systemctl restart "$SERVICE_NAME"; then
-  $SUDO systemctl restart "$LEGACY_SERVICE_NAME"
+{{ redisStopHelper }}
+if ! redis_systemctl "$SERVICE_NAME" restart; then
+  redis_systemctl "$LEGACY_SERVICE_NAME" restart
 fi
 echo "verifying Redis Cluster node"
 if ! "$INSTALL_ROOT/bin/redis-cli" -p "$PORT" -a "$REDIS_PASSWORD" --no-auth-warning ping 2>/dev/null | grep -q PONG; then

@@ -412,6 +412,9 @@ func (f *fakeRemote) Run(_ context.Context, server store.Server, command string)
 			f.nacosStopped = true
 		}
 		if strings.Contains(command, "'aifar-redis'") {
+			if !strings.Contains(command, `redis_systemctl "$unit" disable`) || !strings.Contains(command, "trap cleanup_redis_stop EXIT") {
+				return result, errors.New("retiring legacy Redis must bypass unauthenticated shutdown")
+			}
 			f.redisStopped = true
 		}
 	}

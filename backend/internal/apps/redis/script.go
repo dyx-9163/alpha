@@ -11,6 +11,12 @@ import (
 //go:embed templates/standalone/install.sh
 var standaloneInstallScriptTemplate string
 
+//go:embed templates/stop-helper.sh
+var stopHelper string
+
+// StopHelper is also used when retiring a node installed by an older Panel.
+func StopHelper() string { return stopHelper }
+
 //go:embed templates/standalone/uninstall.sh
 var standaloneUninstallScriptTemplate string
 
@@ -30,6 +36,7 @@ var clusterEnableNodeScriptTemplate string
 var clusterBootstrapScriptTemplate string
 
 var redisScriptFuncs = selinux.AddTemplateFuncs(template.FuncMap{
+	"redisStopHelper":   StopHelper,
 	"serviceExecutable": selinux.ServiceExecutable,
 	"shq":               installerkit.ShellQuote,
 })

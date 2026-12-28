@@ -577,6 +577,12 @@ func (work replacement) appVersion(app string) string {
 }
 
 func (work replacement) stopOld(ctx context.Context, units ...string) error {
+	var helpers string
+	stop := `$sudo systemctl disable --now "$unit"`
+	if len(units) > 0 && units[0] == "aifar-redis" {
+		helpers = "SUDO=$sudo\n" + redis.StopHelper()
+		stop = `redis_systemctl "$unit" disable`
+	}
 	var args []string
 	for _, unit := range units {
 		args = append(args, quote(unit))
@@ -584,6 +590,7 @@ func (work replacement) stopOld(ctx context.Context, units ...string) error {
 	_, err := work.run(ctx, work.plan.source, `set -eu
 sudo=
 if [ "$(id -u)" != 0 ]; then sudo="sudo -n"; fi
+`+helpers+`
 found=0
 for unit in `+strings.Join(args, " ")+`; do
   if [ "$(systemctl show -p LoadState --value "$unit")" = not-found ]; then continue; fi
@@ -602,7 +609,7 @@ for unit in `+strings.Join(args, " ")+`; do
     printf '%s\n' '[Service]' 'ExecStop=' 'SuccessExitStatus=143' | $sudo tee "$override" >/dev/null
     $sudo systemctl daemon-reload
   fi
-  $sudo systemctl disable --now "$unit"
+  `+stop+`
   test "$(systemctl show -p ActiveState --value "$unit")" = inactive
   test "$(systemctl show -p MainPID --value "$unit")" = 0
 done

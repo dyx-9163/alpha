@@ -13,8 +13,9 @@ if [ "$(id -u)" != "0" ]; then
 fi
 
 echo "stopping Redis service"
-$SUDO systemctl disable --now "$SERVICE_NAME" >/dev/null 2>&1 || true
-$SUDO systemctl disable --now "$LEGACY_SERVICE_NAME" >/dev/null 2>&1 || true
+{{ redisStopHelper }}
+redis_systemctl "$SERVICE_NAME" disable
+redis_systemctl "$LEGACY_SERVICE_NAME" disable
 
 echo "removing Redis systemd unit"
 $SUDO rm -f "/etc/systemd/system/$SERVICE_NAME.service"

@@ -1074,7 +1074,7 @@ func TestServiceDeletesRedisRemotelyBeforeRemovingInstance(t *testing.T) {
 		t.Fatalf("expected redis instance to be deleted: %+v", s.instances)
 	}
 	joinedCommands := remote.joinedCommands()
-	if !strings.Contains(joinedCommands, `systemctl disable --now "$SERVICE_NAME"`) {
+	if !strings.Contains(joinedCommands, `redis_systemctl "$SERVICE_NAME" disable`) {
 		t.Fatalf("expected remote command to stop redis service: %s", joinedCommands)
 	}
 	if !strings.Contains(joinedCommands, `INSTALL_ROOT='/aifar/apps/redis'`) || !strings.Contains(joinedCommands, `rm -rf "$ROOT"`) {

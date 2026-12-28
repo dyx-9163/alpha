@@ -23,8 +23,9 @@ $SUDO rm -f "/etc/systemd/system/$LEGACY_SENTINEL_SERVICE.service"
 $SUDO systemctl daemon-reload >/dev/null 2>&1 || true
 
 echo "stopping Redis service"
-$SUDO systemctl disable --now "$SERVICE_NAME" >/dev/null 2>&1 || true
-$SUDO systemctl disable --now "$LEGACY_SERVICE_NAME" >/dev/null 2>&1 || true
+{{ redisStopHelper }}
+redis_systemctl "$SERVICE_NAME" disable
+redis_systemctl "$LEGACY_SERVICE_NAME" disable
 $SUDO rm -f "/etc/systemd/system/$SERVICE_NAME.service"
 $SUDO rm -f "/etc/systemd/system/$LEGACY_SERVICE_NAME.service"
 $SUDO systemctl daemon-reload >/dev/null 2>&1 || true

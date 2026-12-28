@@ -153,8 +153,14 @@ func TestRedisStandaloneScriptsRenderTemplates(t *testing.T) {
 		t.Fatalf("install script did not render core standalone variables:\n%s", install)
 	}
 	labels := strings.Index(install, `label_service_executable "$INSTALL_ROOT/bin/redis-server" "$INSTALL_ROOT/bin/redis-cli"`)
-	if labels < 0 || labels >= strings.Index(install, "ExecStart=") || !strings.Contains(install, "ExecStop=$INSTALL_ROOT/bin/redis-cli") {
-		t.Fatal("both systemd executables must be labelled before Redis starts or restarts for Sentinel")
+	if labels < 0 || labels >= strings.Index(install, "ExecStart=$INSTALL_ROOT/bin/redis-server") {
+		t.Fatal("Redis executables must be labelled before startup")
+	}
+	_, tail, ok := strings.Cut(install, "[Service]\nType=simple")
+	unit, _, end := strings.Cut(tail, "\n[Install]")
+	if !ok || !end || !strings.Contains(unit, "KillSignal=SIGTERM\nKillMode=mixed") ||
+		strings.Contains(unit, "ExecStop") || strings.Contains(unit, "redis-cli") || strings.Contains(unit, "Oversea.123") {
+		t.Fatal("Redis must stop through its main process without a CLI or credentials in the unit")
 	}
 	uninstall, err := uninstallStandaloneScript("7.2.14", "/aifar/apps/redis", "/aifar/apps/redis/7.2.14", 6380)
 	if err != nil {
