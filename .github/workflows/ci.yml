@@ -47,6 +47,13 @@ jobs:
           AIFAR_TEST_PYTHON3: ${{ steps.script-python.outputs.python-path }}
 
       - name: Verify auxiliary tools
+        if: runner.os != 'Windows'
+        run: pnpm test:tools
+
+      - name: Verify auxiliary tools on Windows
+        if: runner.os == 'Windows'
+        # The CMD entry point and release tests launch Windows PowerShell.
+        shell: powershell
         run: pnpm test:tools
 
       - name: Test AIFAR Bundle Packager
