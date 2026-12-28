@@ -177,7 +177,7 @@ func TestNewRejectsInsecureLinuxRootMode(t *testing.T) {
 }
 
 func TestPrepareRejectsUnmanagedBackupIDs(t *testing.T) {
-	repo, err := New(t.TempDir())
+	repo, err := New(filepath.Join(t.TempDir(), "mysql-backups"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func TestPrepareCreatesOnlyManagedDirectoryAndPaths(t *testing.T) {
 }
 
 func TestPrepareRejectsSymlinkedBackupDirectory(t *testing.T) {
-	root := t.TempDir()
+	root := filepath.Join(t.TempDir(), "mysql-backups")
 	repo, err := New(root)
 	if err != nil {
 		t.Fatal(err)
@@ -242,7 +242,7 @@ func TestPrepareRejectsPreExistingForeignDirectory(t *testing.T) {
 			name = "non-empty"
 		}
 		t.Run(name, func(t *testing.T) {
-			root := t.TempDir()
+			root := filepath.Join(t.TempDir(), "mysql-backups")
 			repo, err := New(root)
 			if err != nil {
 				t.Fatal(err)
@@ -1111,7 +1111,7 @@ func TestDeleteNeverRecursivelyRemovesReplacementAfterQuarantineIdentityCheck(t 
 }
 
 func TestRetentionCandidatesKeepLatestSuccessfulBackup(t *testing.T) {
-	repo, err := New(t.TempDir())
+	repo, err := New(filepath.Join(t.TempDir(), "mysql-backups"))
 	if err != nil {
 		t.Fatal(err)
 	}

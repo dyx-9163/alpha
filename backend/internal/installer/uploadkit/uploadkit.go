@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
+	"path"
 	"strings"
 	"time"
 
@@ -65,10 +65,10 @@ func Upload(ctx context.Context, remote installerkit.Remote, server store.Server
 func RPMFiles(paths []string, remoteDir, logMessage, failureMessage string) []File {
 	out := make([]File, 0, len(paths))
 	remoteDir = strings.TrimRight(remoteDir, "/")
-	for _, path := range paths {
-		base := filepath.Base(path)
+	for _, localPath := range paths {
+		base := path.Base(strings.ReplaceAll(localPath, "\\", "/"))
 		out = append(out, File{
-			LocalPath:      path,
+			LocalPath:      localPath,
 			RemotePath:     remoteDir + "/" + base,
 			Mode:           0o644,
 			LogMessage:     logMessage,

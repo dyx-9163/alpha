@@ -176,7 +176,7 @@ validate_selinux_record_file() {
 }
 
 mapping_context() {
-    semanage fcontext -l -C | PATTERN="$1" awk '$1 == ENVIRON["PATTERN"] { print $NF; exit }'
+    semanage fcontext -l -C | PATTERN="$1" awk '$1 == ENVIRON["PATTERN"] && !found { print $NF; found = 1 }'
 }
 
 context_type() {

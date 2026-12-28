@@ -178,7 +178,7 @@ ensure_port_type() {
 local_fcontext_type() {
     local pattern="$1" context
     context="$(semanage fcontext -l -C 2>/dev/null |
-        FCONTEXT_PATTERN="$pattern" awk '$1 == ENVIRON["FCONTEXT_PATTERN"] {print $NF; exit}')"
+        FCONTEXT_PATTERN="$pattern" awk '$1 == ENVIRON["FCONTEXT_PATTERN"] && !found {print $NF; found = 1}')"
     if [[ -n "$context" ]]; then
         context_type "$context"
     fi

@@ -37,6 +37,7 @@ is_current=0
 total_files=0
 total_bytes=0
 block_code=-
+tab=$(printf '\t')
 if [ "$LOCAL_DATE" \> "$server_today" ]; then
   block_code=future-date
 fi
@@ -52,10 +53,11 @@ for service in $SERVICES; do
     [ "$service_canonical" = "$service_root" ] || exit 21
     candidate_file=$(mktemp) || exit 21
     find "$service_root" -xdev -type f \( -name '*.log' -o -name '*.log.*' \) ! -name '.*' -printf '%P\t%s\n' > "$candidate_file" || { rm -f -- "$candidate_file"; exit 21; }
-    while IFS=$'\t' read -r relative file_size; do
+    while IFS="$tab" read -r relative file_size; do
       [ -n "$relative" ] || continue
       case "$relative" in *[!A-Za-z0-9._/-]*|.*|*/.*) continue ;; esac
       lower_relative=$(printf '%s' "$relative" | tr '[:upper:]' '[:lower:]')
+      case "/$lower_relative/" in */data/*) continue ;; esac
       case "$lower_relative" in *config*|*database*|*credential*|*secret*|*password*|*token*|*private*|*keystore*|*truststore*) continue ;; esac
       case "${relative##*/}" in *.lck|*.idx) continue ;; *.log|*.log.[A-Za-z0-9]*) ;; *) continue ;; esac
       selected=0

@@ -173,9 +173,9 @@ test('SELinux script preserves mode and manages persistent distribution-derived 
     indexOfOrFail(script, 'validate_selinux_record_file "$RECORD_FILE"') <
       indexOfOrFail(script, "apply_new_mapping '/aifar/apps/keepalived/sbin/keepalived'")
   )
-  for (const scriptName of ['configure-selinux.sh', 'uninstall-keepalived.sh']) {
+  for (const scriptName of ['configure-selinux.sh', 'install-keepalived-offline.sh', 'uninstall-keepalived.sh']) {
     const source = read(scriptName)
-    assert.match(source, /PATTERN="\$1" awk '\$1 == ENVIRON\["PATTERN"\] \{ print \$NF; exit \}'/)
+    assert.match(source, /PATTERN="\$1" awk '\$1 == ENVIRON\["PATTERN"\]/)
     assert.doesNotMatch(source, /awk -v pattern="\$1"/)
   }
   assert.doesNotMatch(

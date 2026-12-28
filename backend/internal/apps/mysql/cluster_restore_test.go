@@ -41,7 +41,7 @@ func TestBackupInnoDBClusterPlanMatchesRuntimeTerminalLifecycle(t *testing.T) {
 	data := newClusterBackupFixture(t, instances, servers)
 	remote := &clusterBackupRemote{backupFakeRemote: newBackupFakeRemote(), runtime: healthyClusterRuntime(servers)}
 	module := NewModule(data, remote)
-	request := registry.BackupRequest{Instance: instances[1], Instances: instances, Servers: servers, RepositoryDir: t.TempDir(), KeepLast: 2, Parameters: map[string]any{"threads": 4}}
+	request := registry.BackupRequest{Instance: instances[1], Instances: instances, Servers: servers, RepositoryDir: filepath.Join(t.TempDir(), "mysql-backups"), KeepLast: 2, Parameters: map[string]any{"threads": 4}}
 	plan, err := module.PlanBackup(context.Background(), request)
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +70,7 @@ func TestBackupInnoDBClusterUsesRuntimeOnlinePrimaryAndRecordsMembership(t *test
 	data := newClusterBackupFixture(t, instances, servers)
 	remote := &clusterBackupRemote{backupFakeRemote: newBackupFakeRemote(), runtime: healthyClusterRuntime(servers)}
 	module := NewModule(data, remote)
-	request := registry.BackupRequest{Instance: instances[1], Instances: instances, Servers: servers, RepositoryDir: t.TempDir(), KeepLast: 2, Parameters: map[string]any{"threads": 4}}
+	request := registry.BackupRequest{Instance: instances[1], Instances: instances, Servers: servers, RepositoryDir: filepath.Join(t.TempDir(), "mysql-backups"), KeepLast: 2, Parameters: map[string]any{"threads": 4}}
 	if err := module.Backup(context.Background(), request, registry.RunContext{TaskID: "tsk_1234567890abcdef12345678", Log: &backupRecorder{}}); err != nil {
 		t.Fatal(err)
 	}

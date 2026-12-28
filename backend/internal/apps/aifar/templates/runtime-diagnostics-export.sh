@@ -95,6 +95,9 @@ service=$1
 service_root=$2
 source_file=$3
 case "$service" in ''|*[!a-z0-9-]*) exit 31 ;; esac
+case "$source_file" in "$service_root"/*) ;; *) exit 31 ;; esac
+requested_relative=${source_file#"$service_root"/}
+[[ "$requested_relative" =~ ^[A-Za-z0-9._/-]+$ ]] || exit 0
 [[ -f "$source_file" && ! -L "$source_file" ]] || exit 31
 exec 9< "$source_file" || exit 31
 source_descriptor=/proc/self/fd/9
@@ -109,7 +112,7 @@ for path_part in "${path_parts[@]}"; do
   [[ -n "$path_part" && "$path_part" != "." && "$path_part" != ".." ]] || exit 31
   [[ "$path_part" != .* ]] || exit 0
   lower_part=${path_part,,}
-  case "$lower_part" in *config*|*database*|*credential*|*secret*|*password*|*token*|*private*|*keystore*|*truststore*) exit 0 ;; esac
+  case "$lower_part" in data|*config*|*database*|*credential*|*secret*|*password*|*token*|*private*|*keystore*|*truststore*) exit 0 ;; esac
 done
 base_name=${path_parts[${#path_parts[@]}-1]}
 case "$base_name" in *.lck|*.idx) exit 0 ;; *.log|*.log.[A-Za-z0-9]*) ;; *) exit 31 ;; esac
