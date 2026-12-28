@@ -246,7 +246,8 @@ Environment=JVM_XMX=$JVM_XMX
 Environment=JVM_XMN=$JVM_XMN
 Environment="CUSTOM_NACOS_MEMORY=-Xms$JVM_XMS -Xmx$JVM_XMX -Xmn$JVM_XMN"
 ExecStart=$NACOS_HOME/bin/startup.sh -m $MODE
-ExecStop=$NACOS_HOME/bin/shutdown.sh
+# Let systemd send SIGTERM only to this unit. The JVM can exit with 128 + SIGTERM.
+SuccessExitStatus=143
 Restart=on-failure
 RestartSec=5
 LimitNOFILE=65536

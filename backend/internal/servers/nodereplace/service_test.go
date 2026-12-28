@@ -285,6 +285,15 @@ func (f *fakeRemote) Run(_ context.Context, server store.Server, command string)
 			f.retainedStopped = true
 		}
 		if strings.Contains(command, "'aifar-nacos'") {
+			for _, required := range []string{"aifar-nacos.service.d", "trap cleanup EXIT", "ExecStop=", "SuccessExitStatus=143", "systemctl daemon-reload"} {
+				if pos := strings.Index(command, required); pos < 0 || pos > strings.Index(command, "systemctl disable --now") {
+					return result, fmt.Errorf("missing legacy Nacos stop preparation: %s", required)
+				}
+			}
+			if strings.Contains(command, "reset-failed") || !strings.Contains(command, `ActiveState --value "$unit")" = inactive`) ||
+				!strings.Contains(command, `MainPID --value "$unit")" = 0`) {
+				return result, errors.New("retirement must verify a clean stop")
+			}
 			f.nacosStopped = true
 		}
 		if strings.Contains(command, "'aifar-redis'") {

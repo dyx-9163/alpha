@@ -581,8 +581,23 @@ found=0
 for unit in `+strings.Join(args, " ")+`; do
   if [ "$(systemctl show -p LoadState --value "$unit")" = not-found ]; then continue; fi
   found=1
+  if [ "$unit" = aifar-nacos ]; then
+    # Older installs run shutdown.sh (pgrep -f) and treat JVM exit 143 as failure.
+    # Override only for this stop, leaving the installed unit intact for rollback.
+    dir=/run/systemd/system/aifar-nacos.service.d
+    $sudo mkdir -p "$dir"
+    override=$($sudo mktemp "$dir/zz-aifar-retire-XXXXXX.conf")
+    cleanup() {
+      $sudo rm -f "$override"
+      $sudo systemctl daemon-reload
+    }
+    trap cleanup EXIT
+    printf '%s\n' '[Service]' 'ExecStop=' 'SuccessExitStatus=143' | $sudo tee "$override" >/dev/null
+    $sudo systemctl daemon-reload
+  fi
   $sudo systemctl disable --now "$unit"
-  if systemctl is-active --quiet "$unit"; then exit 1; fi
+  test "$(systemctl show -p ActiveState --value "$unit")" = inactive
+  test "$(systemctl show -p MainPID --value "$unit")" = 0
 done
 test "$found" = 1`, errStop)
 	return err

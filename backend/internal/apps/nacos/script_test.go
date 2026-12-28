@@ -42,6 +42,7 @@ func TestInstallNacosScriptRendersClusterConfig(t *testing.T) {
 		"Nacos readiness is OK, continuing",
 		"Environment=\"CUSTOM_NACOS_MEMORY=-Xms$JVM_XMS -Xmx$JVM_XMX -Xmn$JVM_XMN\"",
 		"ExecStart=$NACOS_HOME/bin/startup.sh -m $MODE",
+		"SuccessExitStatus=143",
 		"Nacos cluster mode requires MySQL database configuration",
 		"systemctl restart \"$SERVICE_NAME\"",
 		"dump_nacos_diagnostics",
@@ -50,6 +51,9 @@ func TestInstallNacosScriptRendersClusterConfig(t *testing.T) {
 		if !strings.Contains(script, want) {
 			t.Fatalf("rendered script missing %q", want)
 		}
+	}
+	if strings.Contains(script, "ExecStop=") {
+		t.Fatal("systemd must stop only its own Nacos processes")
 	}
 	if strings.Contains(script, `if [ "$NACOS_USER" = "nacos" ] && [ "$NACOS_PASSWORD" = "nacos" ]; then`) {
 		t.Fatalf("default Nacos credentials must still be verified after install")
