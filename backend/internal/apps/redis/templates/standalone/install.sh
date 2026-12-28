@@ -71,7 +71,7 @@ for bin in redis-server redis-cli redis-benchmark redis-check-aof redis-check-rd
   $SUDO install -m 0755 "$SRC_DIR/src/$bin" "$INSTALL_ROOT/bin/$bin"
 done
 {{ serviceExecutable }}
-label_service_executable "$INSTALL_ROOT/bin/redis-server"
+label_service_executable "$INSTALL_ROOT/bin/redis-server" "$INSTALL_ROOT/bin/redis-cli"
 
 {{if .StartService}}
 echo "writing Redis configuration"
