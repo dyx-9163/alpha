@@ -52,9 +52,10 @@ function Get-RelativePath {
     [Parameter(Mandatory = $true)][string]$BasePath,
     [Parameter(Mandatory = $true)][string]$Path
   )
-  $baseUri = [System.Uri]::new(($BasePath.TrimEnd('\') + '\'))
+  $separator = [System.IO.Path]::DirectorySeparatorChar
+  $baseUri = [System.Uri]::new(($BasePath.TrimEnd($separator) + $separator))
   $pathUri = [System.Uri]::new($Path)
-  return [System.Uri]::UnescapeDataString($baseUri.MakeRelativeUri($pathUri).ToString()).Replace('/', '\')
+  return [System.Uri]::UnescapeDataString($baseUri.MakeRelativeUri($pathUri).ToString()).Replace([char]'/', $separator)
 }
 
 function Find-ServiceJar {
@@ -85,7 +86,7 @@ function Find-ServiceJar {
     $jars = Get-ChildItem -LiteralPath $searchRoot -Recurse -File -Filter "*.jar" -ErrorAction SilentlyContinue |
       Where-Object {
         -not (Test-ExcludedJar $_) -and
-        ($_.FullName -match "\\target\\" -or $_.FullName -match "\\build\\libs\\") -and
+        ($_.FullName -match '[/\\](target|build[/\\]libs)[/\\]') -and
         $_.BaseName.StartsWith($ModuleName, [System.StringComparison]::OrdinalIgnoreCase)
       }
     $candidates += $jars
@@ -118,8 +119,8 @@ if (-not (Test-Path -LiteralPath $SourceRoot -PathType Container)) {
 $sourceFull = Resolve-FullPath $SourceRoot
 if ([string]::IsNullOrWhiteSpace($TargetRoot)) {
   $scriptRoot = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
-  $repositoryRoot = [System.IO.Path]::GetFullPath((Join-Path $scriptRoot '..\..'))
-  $TargetRoot = Join-Path $repositoryRoot "resources\aifar\runtime-v2\services"
+  $repositoryRoot = [System.IO.Path]::GetFullPath((Join-Path $scriptRoot '../..'))
+  $TargetRoot = Join-Path $repositoryRoot 'resources/aifar/runtime-v2/services'
 }
 $targetFull = [System.IO.Path]::GetFullPath($TargetRoot)
 New-Item -ItemType Directory -Force -Path $targetFull | Out-Null

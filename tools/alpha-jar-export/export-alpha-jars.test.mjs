@@ -25,13 +25,13 @@ function tempRoot(t) {
   return directory
 }
 
-test('export-alpha-jars copies selected jars into runtime-v2 service targets', { skip: !powershell }, (t) => {
+test('export-alpha-jars copies selected Gradle jars into runtime-v2 service targets', { skip: !powershell }, (t) => {
   const root = tempRoot(t)
   const fixtureToolDir = path.join(root, 'tools', 'alpha-jar-export')
   const script = path.join(fixtureToolDir, 'export-alpha-jars.ps1')
   const sourceRoot = path.join(root, 'alpha-java-cloud')
   const targetRoot = path.join(root, 'resources', 'aifar', 'runtime-v2', 'services')
-  const moduleTarget = path.join(sourceRoot, 'alpha-gateway', 'target')
+  const moduleTarget = path.join(sourceRoot, 'alpha-gateway', 'build', 'libs')
   const serviceTarget = path.join(targetRoot, 'gateway', 'target')
 
   mkdirSync(fixtureToolDir, { recursive: true })
