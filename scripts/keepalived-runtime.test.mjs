@@ -28,7 +28,7 @@ function supportsPython3(candidate) {
     ...candidate.prefixArgs,
     '-c',
     'import sys; raise SystemExit(0 if sys.version_info.major == 3 else 1)'
-  ], { encoding: 'utf8' })
+  ], { encoding: 'utf8', timeout: 5000 })
   return result.status === 0
 }
 
