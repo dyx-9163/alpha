@@ -82,6 +82,11 @@ func (a *API) saveServer(w http.ResponseWriter, r *http.Request) {
 		req.ID = id
 	}
 	input := req.toStoreServer()
+	unlock, acquired := a.lockServerRecord(w, r, strings.TrimSpace(input.ID))
+	if !acquired {
+		return
+	}
+	defer unlock()
 	if req.DockerHost == nil && input.ID != "" {
 		if current, currentErr := a.store.GetServer(input.ID, false); currentErr == nil {
 			input.DockerHost = current.DockerHost
@@ -100,6 +105,11 @@ func (a *API) saveServer(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) deleteServer(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
+	unlock, acquired := a.lockServerRecord(w, r, id)
+	if !acquired {
+		return
+	}
+	defer unlock()
 	err := a.servers.Delete(id)
 	if err == nil {
 		a.audit(r, "servers.delete", id, "success", i18n.Text(languageFromRequest(r), "servers.deleted"))

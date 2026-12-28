@@ -31,20 +31,23 @@
         :server="selectedServer"
         :probing="selectedProbing"
         :can-manage="canManageServers"
+        :can-replace="canReplaceNode"
         :disabled-reason="deniedText"
         v-model:active-tab="activeTab"
         @edit="openServerForm"
         @probe="probeServerHost"
+        @replace="openReplacement"
         @remove="removeServer"
       />
     </div>
 
     <ServerFormDrawer v-model:visible="drawer" :form="form" :can-save="canManageServers" :disabled-reason="deniedText" @save="saveServerForm" />
+    <ServerReplacementDialog v-model="replacementVisible" :source="replacementSource" :servers="servers" />
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import MetricGrid from '../components/MetricGrid.vue'
 import { usePermissions } from '../composables/usePermissions'
@@ -53,14 +56,22 @@ import { permissions } from '../rbac'
 import ServerDetailPanel from '../servers/components/ServerDetailPanel.vue'
 import ServerFormDrawer from '../servers/components/ServerFormDrawer.vue'
 import ServerInventoryList from '../servers/components/ServerInventoryList.vue'
+import ServerReplacementDialog from '../servers/components/ServerReplacementDialog.vue'
+import type { ServerRecord } from '../servers/types'
 import { useServerWorkbench } from '../servers/useServerWorkbench'
 import { useRealtimeStore } from '../stores/realtime'
+import { useSessionStore } from '../stores/session'
 
 const { t } = useI18n()
 const { can, deniedText } = usePermissions()
 const canManageServers = computed(() => can(permissions.serversManage))
+const session = useSessionStore()
+const canReplaceNode = computed(() => canManageServers.value && session.role.trim().toLowerCase() === 'owner')
+const replacementVisible = ref(false)
+const replacementSource = ref<ServerRecord | null>(null)
 const realtime = useRealtimeStore()
 const {
+  servers,
   filteredServers,
   selectedServer,
   selectedId,
@@ -108,6 +119,12 @@ function ensureServerPermission() {
 function openServerForm(row?: Parameters<typeof open>[0]) {
   if (!ensureServerPermission()) return
   open(row)
+}
+
+function openReplacement(server: ServerRecord) {
+  if (!canReplaceNode.value) return
+  replacementSource.value = server
+  replacementVisible.value = true
 }
 
 async function saveServerForm() {

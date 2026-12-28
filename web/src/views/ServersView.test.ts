@@ -37,6 +37,7 @@ vi.mock('../servers/api', () => ({
 
 import { useRealtimeStore } from '../stores/realtime'
 import { useTaskProgressStore } from '../stores/taskProgress'
+import { useSessionStore } from '../stores/session'
 import ServersView from './ServersView.vue'
 
 const server = {
@@ -118,5 +119,23 @@ describe('ServersView', () => {
       status: 'unavailable',
       lastError: 'connection refused'
     })
+  })
+
+  it('opens replacement from the selected server for the owner', async () => {
+    const pinia = createPinia()
+    const wrapper = shallowMount(ServersView, {
+      global: { plugins: [pinia], stubs: { 'el-button': true, 'el-tooltip': true } }
+    })
+    await flushPromises()
+    const detail = wrapper.findComponent({ name: 'ServerDetailPanel' })
+    expect(detail.props('canReplace')).toBe(false)
+    useSessionStore(pinia).role = 'owner'
+    await flushPromises()
+    expect(detail.props('canReplace')).toBe(true)
+    detail.vm.$emit('replace', server)
+    await flushPromises()
+    const replacement = wrapper.findComponent({ name: 'ServerReplacementDialog' })
+    expect(replacement.props('modelValue')).toBe(true)
+    expect(replacement.props('source')).toMatchObject({ id: server.id })
   })
 })

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"aifar-deployment/backend/internal/adapter"
 	_ "aifar-deployment/backend/internal/apps/autoload"
 	mysqlapp "aifar-deployment/backend/internal/apps/mysql"
 	"aifar-deployment/backend/internal/apps/registry"
@@ -22,6 +23,7 @@ import (
 	"aifar-deployment/backend/internal/realtime"
 	"aifar-deployment/backend/internal/security"
 	serverdomain "aifar-deployment/backend/internal/servers"
+	"aifar-deployment/backend/internal/servers/nodereplace"
 	"aifar-deployment/backend/internal/store"
 	"aifar-deployment/backend/internal/worker"
 
@@ -36,6 +38,7 @@ type API struct {
 	realtime         *realtime.Hub
 	apps             *registry.Registry
 	servers          serverdomain.Service
+	nodeReplacement  nodereplace.Service
 	auth             *security.LoginGuard
 	aifarAgentStatus func(context.Context, store.Server) aifarRuntimeAgent
 	runtime          *aifarRuntimeController
@@ -60,8 +63,9 @@ func NewWithRealtime(cfg config.Config, s *store.Store, tasks *worker.Manager, e
 			DiagnosticExportDir: cfg.DiagnosticExportDir, DiagnosticExportRetentionHours: cfg.DiagnosticExportRetentionHours,
 			DiagnosticExportQuotaBytes: cfg.DiagnosticExportQuotaBytes,
 		}),
-		servers: serverdomain.NewService(s, serverdomain.SSHProber{}, cfg.DefaultDeployDir),
-		auth:    security.NewLoginGuard(cfg.AuthMaxFailures, time.Duration(cfg.AuthLockoutSeconds)*time.Second),
+		servers:         serverdomain.NewService(s, serverdomain.SSHProber{}, cfg.DefaultDeployDir),
+		nodeReplacement: nodereplace.New(s, adapter.SSHRemote{}),
+		auth:            security.NewLoginGuard(cfg.AuthMaxFailures, time.Duration(cfg.AuthLockoutSeconds)*time.Second),
 	}
 	api.runtime = newAIFARRuntimeController(api)
 	r := chi.NewRouter()
@@ -100,6 +104,7 @@ func NewWithRealtime(cfg config.Config, s *store.Store, tasks *worker.Manager, e
 			r.Put("/servers/{id}", api.requirePermission(rbac.ServersManage, api.saveServer))
 			r.Delete("/servers/{id}", api.requirePermission(rbac.ServersManage, api.deleteServer))
 			r.Post("/servers/{id}/probe", api.requirePermission(rbac.ServersManage, api.probeServer))
+			r.Post("/servers/{id}/replace", api.requireOwner(api.replaceServerNode))
 			r.Get("/servers/{id}/disks", api.requirePermission(rbac.AppsManage, api.serverDisks))
 			r.Get("/servers/{id}/telemetry", api.serverTelemetry)
 			r.Get("/servers/{id}/terminal/ws", api.requirePermission(rbac.TerminalConnect, api.serverTerminal))

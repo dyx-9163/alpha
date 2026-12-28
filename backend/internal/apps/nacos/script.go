@@ -1,6 +1,7 @@
 package nacos
 
 import (
+	"bytes"
 	_ "embed"
 	"text/template"
 
@@ -28,23 +29,24 @@ type NacosClusterNode struct {
 }
 
 type InstallScriptRequest struct {
-	Version       string
-	Mode          string
-	WorkDir       string
-	ArchivePath   string
-	JDKPath       string
-	InstallRoot   string
-	Port          int
-	GRPCPort      int
-	GRPCRaftPort  int
-	RaftPort      int
-	JVMXMS        string
-	JVMXMX        string
-	JVMXMN        string
-	AdminUser     string
-	AdminPassword string
-	Database      DatabaseOptions
-	ClusterNodes  []NacosClusterNode
+	Version            string
+	Mode               string
+	WorkDir            string
+	ArchivePath        string
+	JDKPath            string
+	InstallRoot        string
+	Port               int
+	GRPCPort           int
+	GRPCRaftPort       int
+	RaftPort           int
+	JVMXMS             string
+	JVMXMX             string
+	JVMXMN             string
+	AdminUser          string
+	AdminPassword      string
+	Database           DatabaseOptions
+	ClusterNodes       []NacosClusterNode
+	ExistingProperties string
 }
 
 type UninstallScriptRequest struct {
@@ -60,6 +62,17 @@ type CheckScriptRequest struct {
 }
 
 func installNacosScript(req InstallScriptRequest) (string, error) {
+	if req.ExistingProperties != "" {
+		// Replacement must preserve the shared database and authentication.
+		// A site install override may initialize them.
+		script, err := template.New("nacos-replacement").Funcs(nacosScriptFuncs).Parse(installScriptTemplate)
+		if err != nil {
+			return "", err
+		}
+		var output bytes.Buffer
+		err = script.Execute(&output, req)
+		return output.String(), err
+	}
 	return installerkit.RenderTemplate("nacos", "install.sh", "nacos-install", installScriptTemplate, nacosScriptFuncs, req)
 }
 

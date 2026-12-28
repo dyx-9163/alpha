@@ -278,6 +278,18 @@ var storeMigrations = []storeMigration{
 			)
 		},
 	},
+	{
+		Version: 2026081202,
+		Name:    "middleware node replacements",
+		Up: func(tx *sql.Tx) error {
+			return execMigrationStatements(tx, `create table if not exists node_replacements (
+				source_id text primary key,
+				target_id text not null,
+				completed integer not null default 0
+			)`, `create unique index if not exists node_replacements_pending_target
+				on node_replacements(target_id) where completed=0`)
+		},
+	},
 }
 
 func runStoreMigrations(db *sql.DB) error {

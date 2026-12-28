@@ -26,6 +26,17 @@ func NewInstaller(remote Remote) Installer {
 }
 
 func (i Installer) Install(ctx context.Context, server store.Server, bundle Bundle, req InstallOptions, nodes []NacosClusterNode, log Logger) error {
+	return i.install(ctx, server, bundle, req, nodes, nil, log)
+}
+
+func (i Installer) InstallReplacement(ctx context.Context, server store.Server, bundle Bundle, req InstallOptions, nodes []NacosClusterNode, properties []byte, log Logger) error {
+	if len(properties) == 0 || !req.Database.Enabled || req.Database.Init {
+		return errors.New("replacement requires existing Nacos database settings")
+	}
+	return i.install(ctx, server, bundle, req, nodes, properties, log)
+}
+
+func (i Installer) install(ctx context.Context, server store.Server, bundle Bundle, req InstallOptions, nodes []NacosClusterNode, properties []byte, log Logger) (retErr error) {
 	if err := VerifyBundle(bundle); err != nil {
 		return err
 	}
@@ -43,8 +54,31 @@ func (i Installer) Install(ctx context.Context, server store.Server, bundle Bund
 	jdkRemote := workDir + "/" + filepath.Base(jdkLocal)
 
 	log.Info("prepare Nacos work directory: %s", workDir)
-	if _, err := i.run(ctx, server, "mkdir -p "+installerkit.ShellQuote(workDir), log); err != nil {
+	prepare := "mkdir -p "
+	if len(properties) > 0 {
+		prepare = "install -d -m 0700 "
+	}
+	if _, err := i.run(ctx, server, prepare+installerkit.ShellQuote(workDir), log); err != nil {
 		return err
+	}
+	propertiesRemote := ""
+	if len(properties) > 0 {
+		propertiesLocal, err := installerkit.WriteTempScript("aifar-nacos-properties-*", string(properties))
+		if err != nil {
+			return errors.New("unable to stage existing Nacos properties")
+		}
+		defer os.Remove(propertiesLocal)
+		propertiesRemote = workDir + "/replacement.properties"
+		defer func() {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+			defer cancel()
+			if _, err := i.remote.Run(cleanup, server, "rm -f -- "+installerkit.ShellQuote(propertiesRemote)); err != nil {
+				retErr = errors.Join(retErr, errors.New("unable to clean staged Nacos properties"))
+			}
+		}()
+		if err := i.remote.UploadFile(ctx, server, propertiesLocal, propertiesRemote, 0600); err != nil {
+			return errors.New("unable to upload existing Nacos properties")
+		}
 	}
 	for _, file := range []uploadkit.File{
 		{
@@ -68,23 +102,24 @@ func (i Installer) Install(ctx context.Context, server store.Server, bundle Bund
 	}
 
 	script, err := installNacosScript(InstallScriptRequest{
-		Version:       bundle.Version,
-		Mode:          req.Topology,
-		WorkDir:       workDir,
-		ArchivePath:   archiveRemote,
-		JDKPath:       jdkRemote,
-		InstallRoot:   installRoot,
-		Port:          req.Port,
-		GRPCPort:      req.GRPCPort,
-		GRPCRaftPort:  req.GRPCRaftPort,
-		RaftPort:      req.RaftPort,
-		JVMXMS:        req.JVMXMS,
-		JVMXMX:        req.JVMXMX,
-		JVMXMN:        req.JVMXMN,
-		AdminUser:     req.AdminUser,
-		AdminPassword: req.AdminPassword,
-		Database:      req.Database,
-		ClusterNodes:  nodes,
+		Version:            bundle.Version,
+		Mode:               req.Topology,
+		WorkDir:            workDir,
+		ArchivePath:        archiveRemote,
+		JDKPath:            jdkRemote,
+		InstallRoot:        installRoot,
+		Port:               req.Port,
+		GRPCPort:           req.GRPCPort,
+		GRPCRaftPort:       req.GRPCRaftPort,
+		RaftPort:           req.RaftPort,
+		JVMXMS:             req.JVMXMS,
+		JVMXMX:             req.JVMXMX,
+		JVMXMN:             req.JVMXMN,
+		AdminUser:          req.AdminUser,
+		AdminPassword:      req.AdminPassword,
+		Database:           req.Database,
+		ClusterNodes:       nodes,
+		ExistingProperties: propertiesRemote,
 	})
 	if err != nil {
 		return err
@@ -105,8 +140,16 @@ func (i Installer) Install(ctx context.Context, server store.Server, bundle Bund
 		return err
 	}
 	log.Info("install Nacos service")
-	if _, err := i.run(ctx, server, "sh "+installerkit.ShellQuote(scriptRemote), log); err != nil {
-		return err
+	command := "sh " + installerkit.ShellQuote(scriptRemote)
+	if len(properties) > 0 {
+		// Startup diagnostics may echo database properties supplied by the source.
+		if _, err := i.remote.Run(ctx, server, command); err != nil {
+			return errors.New("Nacos replacement installer failed")
+		}
+	} else {
+		if _, err := i.run(ctx, server, command, log); err != nil {
+			return err
+		}
 	}
 	log.Info("Nacos %s installed and verified on port %d", bundle.Version, req.Port)
 	return nil

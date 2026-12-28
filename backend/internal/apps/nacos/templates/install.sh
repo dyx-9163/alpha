@@ -23,6 +23,7 @@ DB_NAME={{shq .Database.Name}}
 DB_USER={{shq .Database.User}}
 DB_PASSWORD={{shq .Database.Password}}
 INIT_DATABASE={{if .Database.Init}}1{{else}}0{{end}}
+EXISTING_PROPERTIES={{shq .ExistingProperties}}
 SERVICE_USER="aifar-nacos"
 SERVICE_NAME="aifar-nacos"
 NACOS_HOME="$INSTALL_ROOT/nacos"
@@ -178,6 +179,9 @@ fi
 
 echo "writing Nacos application properties"
 APP_PROPS="$NACOS_HOME/conf/application.properties"
+if [ -n "$EXISTING_PROPERTIES" ]; then
+  $SUDO install -m 0600 "$EXISTING_PROPERTIES" "$APP_PROPS"
+else
 TMP_PROPS="$WORK_DIR/application.properties"
 if [ -f "$APP_PROPS" ]; then
   sed '/^# AIFAR BEGIN$/,/^# AIFAR END$/d' "$APP_PROPS" > "$TMP_PROPS"
@@ -205,6 +209,7 @@ cat >> "$TMP_PROPS" <<CONF
 # AIFAR END
 CONF
 $SUDO install -m 0644 "$TMP_PROPS" "$APP_PROPS"
+fi
 
 if [ "$MODE" = "cluster" ]; then
   echo "writing Nacos cluster.conf"
@@ -291,7 +296,9 @@ if [ "$READY" != "1" ]; then
   exit 1
 fi
 
-configure_nacos_admin_user
+if [ -z "$EXISTING_PROPERTIES" ]; then
+  configure_nacos_admin_user
+fi
 
 open_firewall_port "$PORT"
 open_firewall_port "$GRPC_PORT"
