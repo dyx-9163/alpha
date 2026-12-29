@@ -192,6 +192,9 @@ func TestMySQLStandaloneScriptsRenderTemplates(t *testing.T) {
 	if !strings.Contains(bootstrap, "clusterAdminPassword is not allowed") || !strings.Contains(bootstrap, "cluster admin account already exists") {
 		t.Fatalf("bootstrap script should retry existing cluster admin accounts:\n%s", bootstrap)
 	}
+	if strings.Contains(bootstrap, "interactive:") || !strings.Contains(bootstrap, "shell.options.useWizards = false") {
+		t.Fatal("cluster bootstrap must support both MySQL Shell 8.0 and 26.10")
+	}
 	start, err := startInnoDBClusterScript(InnoDBClusterStartScriptRequest{
 		ClusterName:           "aifarCluster",
 		InstallRoot:           "/aifar/apps/mysql",

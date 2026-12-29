@@ -92,10 +92,11 @@ SERVICE
 $SUDO install -m 0644 "$INSTALL_ROOT/conf/$SENTINEL_SERVICE.service" "/etc/systemd/system/$SENTINEL_SERVICE.service"
 
 $SUDO systemctl daemon-reload
+{{ redisStopHelper }}
 if [ "$ROLE" != "sentinel" ]; then
   echo "restarting Redis data service"
-  if ! $SUDO systemctl restart "$SERVICE_NAME"; then
-    $SUDO systemctl restart "$LEGACY_SERVICE_NAME"
+  if ! redis_systemctl "$SERVICE_NAME" restart; then
+    redis_systemctl "$LEGACY_SERVICE_NAME" restart
   fi
 fi
 echo "starting Redis Sentinel service"

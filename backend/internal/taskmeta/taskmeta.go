@@ -2,6 +2,8 @@ package taskmeta
 
 import "strings"
 
+const ServerNodeReplacement = "servers.replace-node"
+
 type Descriptor struct {
 	Category  string
 	Trackable bool
@@ -24,7 +26,7 @@ func Describe(taskType string) Descriptor {
 	case strings.HasPrefix(normalized, "containers."):
 		return Descriptor{Category: "containers", Trackable: true}
 	case strings.HasPrefix(normalized, "servers."):
-		return Descriptor{Category: "servers"}
+		return Descriptor{Category: "servers", Trackable: normalized == ServerNodeReplacement}
 	case strings.HasPrefix(normalized, "resources."), strings.HasPrefix(normalized, "resource."):
 		return Descriptor{Category: "resources", Trackable: true}
 	case strings.HasPrefix(normalized, "maintenance."):

@@ -1539,6 +1539,7 @@ func TestRuntimeDiagnosticEstimateSelectsExactlyOneServerLocalDate(t *testing.T)
 		"2026-07-27/log_info.0.log":                    "history bytes\n",
 		"2026-07-28/log_info.0.log":                    "today bytes\n",
 		"2026-07-28/index.log.lck":                     "lock bytes\n",
+		"data/app.log":                                 "data path\n",
 	} {
 		absolute := filepath.Join(fixture.installNative, "runtime", "logs", "gateway", filepath.FromSlash(relative))
 		if err := os.MkdirAll(filepath.Dir(absolute), 0o755); err != nil {
@@ -1911,7 +1912,7 @@ func TestRuntimeDiagnosticExportExcludesSensitiveNamesAndIntermediateFiles(t *te
 		content string
 	}{
 		{name: "app.log", content: "safe content"},
-		{name: "app.log.1", content: "safe rotated content"},
+		{name: filepath.Join("2026-07-28", "app.log.1"), content: "safe rotated content"},
 		{name: "dump.rdb", content: "redis secret"},
 		{name: "table.IBD", content: "mysql secret"},
 		{name: "access.PPK", content: "ssh secret"},
@@ -1943,12 +1944,13 @@ func TestRuntimeDiagnosticExportExcludesSensitiveNamesAndIntermediateFiles(t *te
 	if err != nil {
 		t.Fatalf("diagnostic export failed: %v: %s", err, output)
 	}
-	listing := runtimeDiagnosticArchiveList(t, fixture.sh, fixture.archiveNative())
+	entries := runtimeDiagnosticStreamArchiveEntries(t, output)
+	listing := strings.Join(entries, "\n")
 	for _, allowed := range []string{
 		fixture.archiveBase + "/services/gateway/app.log",
-		fixture.archiveBase + "/services/gateway/app.log.1",
+		fixture.archiveBase + "/services/gateway/2026-07-28/app.log.1",
 	} {
-		if !strings.Contains(listing, allowed) {
+		if !slices.Contains(entries, allowed) {
 			t.Fatalf("archive omitted allowlisted log %q:\n%s", allowed, listing)
 		}
 	}
@@ -1960,7 +1962,7 @@ func TestRuntimeDiagnosticExportExcludesSensitiveNamesAndIntermediateFiles(t *te
 			t.Fatalf("archive contains forbidden entry %q:\n%s", forbidden, listing)
 		}
 	}
-	errorsText := runtimeDiagnosticArchiveFile(t, fixture.sh, fixture.archiveNative(), fixture.archiveBase+"/collection-errors.txt")
+	errorsText := runtimeDiagnosticStreamArchiveFile(t, output, fixture.archiveBase+"/collection-errors.txt")
 	for _, sensitiveName := range []string{
 		"dump.rdb", "table.IBD", "access.PPK", "credentials.txt", "id_ecdsa", "appendonly.aof", "ibdata1",
 		"forged.log", ".hidden/app.log", "credentials/app.log", "data/app.log", "config/credentials",

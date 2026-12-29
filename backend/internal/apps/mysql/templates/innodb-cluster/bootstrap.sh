@@ -65,13 +65,14 @@ function connection(node) {
   return {scheme: 'mysql', host: node.host, port: Number(node.port), user: matches[0].user, password: matches[0].password};
 }
 
+// Modern MySQL Shell removed the per-operation interactive option.
+shell.options.useWizards = false;
 for (const node of nodes) {
 	const target = connection(node);
   print('configuring MySQL instance ' + node.host + ':' + node.port);
   const configureOptions = {
 	clusterAdmin: target.user,
-    restart: true,
-    interactive: false
+    restart: true
   };
   try {
 	dba.configureInstance(target, Object.assign({}, configureOptions, {
@@ -101,7 +102,7 @@ try {
 for (let i = 1; i < nodes.length; i++) {
 	const instanceConnection = connection(nodes[i]);
   try {
-	cluster.addInstance(instanceConnection, { recoveryMethod: 'clone', interactive: false });
+	cluster.addInstance(instanceConnection, { recoveryMethod: 'clone' });
     print('added MySQL instance: ' + nodes[i].host + ':' + nodes[i].port);
   } catch (e) {
     print('add instance skipped or failed for ' + nodes[i].host + ':' + nodes[i].port + ': ' + e.message);

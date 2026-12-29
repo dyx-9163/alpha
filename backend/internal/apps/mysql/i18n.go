@@ -100,7 +100,7 @@ func CopyFor(lang string) Copy {
 		return Copy{
 			CategoryLabel:         "Database",
 			SourceLabel:           "Official binary bundle",
-			Description:           "Install MySQL standalone or InnoDB Cluster from the offline official 8.0 binary bundle.",
+			Description:           "Install MySQL standalone or InnoDB Cluster from the official offline binary bundle.",
 			UsingArchive:          "using MySQL official bundle: %s",
 			UsingRPMs:             "using %d RPM dependency package(s)",
 			MissingRPMWarning:     "MySQL RPM cache is empty; the installer will continue if runtime dependencies already exist on the target server",
@@ -134,7 +134,7 @@ func CopyFor(lang string) Copy {
 		return Copy{
 			CategoryLabel:         "数据库",
 			SourceLabel:           "官方二进制包",
-			Description:           "基于离线官方 8.0 二进制包安装 MySQL 单体或 InnoDB Cluster。",
+			Description:           "基于官方离线二进制包安装 MySQL 单体或 InnoDB Cluster。",
 			UsingArchive:          "使用 MySQL 官方离线包：%s",
 			UsingRPMs:             "使用 %d 个 RPM 依赖包",
 			MissingRPMWarning:     "MySQL RPM 缓存为空；如果目标服务器已经具备运行依赖，安装会继续执行",

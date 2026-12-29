@@ -5,12 +5,13 @@ import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { findTestBash } from './test-bash.mjs'
 
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url))
 const rootDir = path.resolve(scriptsDir, '..')
 const moduleDir = path.join(rootDir, 'extras', 'selinux')
 const scriptPath = path.join(moduleDir, 'configure-all-selinux.sh')
-const bashPath = 'D:\\tools\\git\\bin\\bash.exe'
+const bashPath = findTestBash()
 
 const serviceFunctions = [
   'configure_docker',

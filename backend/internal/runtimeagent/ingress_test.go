@@ -374,6 +374,13 @@ func dockerServiceFilter(args []string) string {
 func TestManagerAppliesRuntimeSpecAsHostListeners(t *testing.T) {
 	gatewayPort := freePort(t)
 	webPort := freePort(t)
+	for webPort == gatewayPort {
+		webPort = freePort(t)
+	}
+	// Status returns sorted ports, independent of OS allocation order.
+	if gatewayPort > webPort {
+		gatewayPort, webPort = webPort, gatewayPort
+	}
 	runner := &fakeRunner{}
 	manager := NewManager(ManagerOptions{StateDir: t.TempDir(), Runner: runner})
 	spec := RuntimeSpec{

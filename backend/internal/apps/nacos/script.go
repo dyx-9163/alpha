@@ -1,10 +1,12 @@
 package nacos
 
 import (
+	"bytes"
 	_ "embed"
 	"text/template"
 
 	"aifar-deployment/backend/internal/installer/installerkit"
+	"aifar-deployment/backend/internal/installer/selinux"
 )
 
 //go:embed templates/install.sh
@@ -17,7 +19,8 @@ var uninstallScriptTemplate string
 var checkScriptTemplate string
 
 var nacosScriptFuncs = template.FuncMap{
-	"shq": installerkit.ShellQuote,
+	"serviceExecutable": selinux.ServiceExecutable,
+	"shq":               installerkit.ShellQuote,
 }
 
 type NacosClusterNode struct {
@@ -28,23 +31,25 @@ type NacosClusterNode struct {
 }
 
 type InstallScriptRequest struct {
-	Version       string
-	Mode          string
-	WorkDir       string
-	ArchivePath   string
-	JDKPath       string
-	InstallRoot   string
-	Port          int
-	GRPCPort      int
-	GRPCRaftPort  int
-	RaftPort      int
-	JVMXMS        string
-	JVMXMX        string
-	JVMXMN        string
-	AdminUser     string
-	AdminPassword string
-	Database      DatabaseOptions
-	ClusterNodes  []NacosClusterNode
+	VerifyOnly         bool
+	Version            string
+	Mode               string
+	WorkDir            string
+	ArchivePath        string
+	JDKPath            string
+	InstallRoot        string
+	Port               int
+	GRPCPort           int
+	GRPCRaftPort       int
+	RaftPort           int
+	JVMXMS             string
+	JVMXMX             string
+	JVMXMN             string
+	AdminUser          string
+	AdminPassword      string
+	Database           DatabaseOptions
+	ClusterNodes       []NacosClusterNode
+	ExistingProperties string
 }
 
 type UninstallScriptRequest struct {
@@ -60,6 +65,17 @@ type CheckScriptRequest struct {
 }
 
 func installNacosScript(req InstallScriptRequest) (string, error) {
+	if req.ExistingProperties != "" {
+		// Replacement must preserve the shared database and authentication.
+		// A site install override may initialize them.
+		script, err := template.New("nacos-replacement").Funcs(nacosScriptFuncs).Parse(installScriptTemplate)
+		if err != nil {
+			return "", err
+		}
+		var output bytes.Buffer
+		err = script.Execute(&output, req)
+		return output.String(), err
+	}
 	return installerkit.RenderTemplate("nacos", "install.sh", "nacos-install", installScriptTemplate, nacosScriptFuncs, req)
 }
 

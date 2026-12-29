@@ -16,6 +16,7 @@ func TestDescribeCategorizesAndMarksTrackableTasks(t *testing.T) {
 		{"database.mysql.cluster.start", "database", true},
 		{"containers.container.restart", "containers", true},
 		{"servers.probe", "servers", false},
+		{ServerNodeReplacement, "servers", true},
 		{"servers.telemetry", "servers", false},
 		{"maintenance.database.backup", "maintenance", true},
 		{"audit.delete", "audit", false},

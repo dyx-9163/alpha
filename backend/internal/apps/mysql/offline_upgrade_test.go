@@ -431,7 +431,7 @@ func TestOfflineUpgradeRecordsVersionsAcrossRuntimeChecks(t *testing.T) {
 		data: db, bundle: Bundle{ArchivePath: "target.tar"},
 		run: registry.RunContext{TaskID: "tsk_0123456789abcdef01234567"},
 	}
-	if err := service.markInnoDBClusterPrimary(node, "10.0.0.1:3306", map[string]any{"observed": "latest"}); err != nil {
+	if err := service.markInnoDBClusterPrimary(node, "10.0.0.1:3306", map[string]any{"observed": "latest"}, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := u.recordVerified(upgradeNode{instance: node, backup: "/backups/mysql"}, false); err != nil {

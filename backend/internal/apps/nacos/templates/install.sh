@@ -22,7 +22,8 @@ DB_PORT={{.Database.Port}}
 DB_NAME={{shq .Database.Name}}
 DB_USER={{shq .Database.User}}
 DB_PASSWORD={{shq .Database.Password}}
-INIT_DATABASE={{if .Database.Init}}1{{else}}0{{end}}
+VERIFY_ONLY={{if .VerifyOnly}}1{{else}}0{{end}}
+EXISTING_PROPERTIES={{shq .ExistingProperties}}
 SERVICE_USER="aifar-nacos"
 SERVICE_NAME="aifar-nacos"
 NACOS_HOME="$INSTALL_ROOT/nacos"
@@ -59,9 +60,9 @@ nacos_is_ready() {
 nacos_access_token() {
   USERNAME="$1"
   PASSWORD="$2"
-  RESPONSE="$(curl -fsS --max-time 5 -X POST "http://127.0.0.1:$PORT/nacos/v1/auth/users/login" \
+  RESPONSE="$(printf %s "$PASSWORD" | curl -fsS --max-time 5 -X POST "http://127.0.0.1:$PORT/nacos/v1/auth/users/login" \
     --data-urlencode "username=$USERNAME" \
-    --data-urlencode "password=$PASSWORD" 2>/dev/null || true)"
+    --data-urlencode 'password@-' 2>/dev/null || true)"
   printf "%s" "$RESPONSE" | sed -n 's/.*"accessToken"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p'
 }
 
@@ -76,21 +77,36 @@ nacos_user_url() {
 
 nacos_create_user() {
   TOKEN="$1"
-  curl -fsS --max-time 5 -X POST "$(nacos_user_url "$TOKEN")" \
+  printf %s "$NACOS_PASSWORD" | curl -fsS --max-time 5 -X POST "$(nacos_user_url "$TOKEN")" \
     --data-urlencode "username=$NACOS_USER" \
-    --data-urlencode "password=$NACOS_PASSWORD" >/dev/null 2>&1
+    --data-urlencode 'password@-' >/dev/null 2>&1
 }
 
 nacos_update_user() {
   TOKEN="$1"
-  curl -fsS --max-time 5 -X PUT "$(nacos_user_url "$TOKEN")" \
+  printf %s "$NACOS_PASSWORD" | curl -fsS --max-time 5 -X PUT "$(nacos_user_url "$TOKEN")" \
     --data-urlencode "username=$NACOS_USER" \
-    --data-urlencode "newPassword=$NACOS_PASSWORD" >/dev/null 2>&1
+    --data-urlencode 'newPassword@-' >/dev/null 2>&1
 }
 
 nacos_try_configure_admin_user() {
   TOKEN="$(nacos_access_token "$NACOS_USER" "$NACOS_PASSWORD")"
   [ -n "$TOKEN" ] && return 0
+  [ "$VERIFY_ONLY" = 0 ] || return 1
+
+  # 2.4+ ships with no admin row. This endpoint only initializes a new admin.
+  if [ "$ADMIN_INITIALIZED" = 0 ] && printf %s "$NACOS_PASSWORD" | curl -fsS --max-time 5 \
+      -X POST "http://127.0.0.1:$PORT/nacos/v1/auth/users/admin" \
+      --data-urlencode 'password@-' >/dev/null 2>&1; then
+    ADMIN_INITIALIZED=1
+    return 1
+  fi
+  if [ "$ADMIN_INITIALIZED" = 1 ]; then
+    [ "$NACOS_USER" != nacos ] || return 1
+    TOKEN="$(nacos_access_token nacos "$NACOS_PASSWORD")"
+    [ -n "$TOKEN" ] && nacos_create_user "$TOKEN" || true
+    return 1
+  fi
 
   TOKEN="$(nacos_access_token nacos nacos)"
   if [ -z "$TOKEN" ]; then
@@ -106,6 +122,7 @@ nacos_try_configure_admin_user() {
 }
 
 configure_nacos_admin_user() {
+  ADMIN_INITIALIZED=0
   [ -n "$NACOS_USER" ] || { echo "Nacos admin user is required"; exit 1; }
   [ -n "$NACOS_PASSWORD" ] || { echo "Nacos admin password is required"; exit 1; }
   command -v curl >/dev/null 2>&1 || { echo "curl is required to configure Nacos credentials"; exit 1; }
@@ -121,11 +138,6 @@ configure_nacos_admin_user() {
     esac
     sleep 2
   done
-
-  if nacos_is_ready; then
-    echo "warning: unable to authenticate to Nacos for credential configuration after retries; Nacos readiness is OK, continuing"
-    return 0
-  fi
 
   echo "unable to authenticate to Nacos for credential configuration"
   exit 1
@@ -167,6 +179,8 @@ $SUDO rm -rf "$NACOS_HOME" "$JDK_HOME"
 $SUDO mkdir -p "$NACOS_HOME" "$JDK_HOME"
 $SUDO cp -a "$NACOS_SRC"/. "$NACOS_HOME"/
 $SUDO cp -a "$JDK_SRC"/. "$JDK_HOME"/
+{{ serviceExecutable }}
+label_service_executable "$NACOS_HOME/bin/startup.sh" "$JDK_HOME/bin/java"
 
 NOLOGIN="/sbin/nologin"
 if [ -x "/usr/sbin/nologin" ]; then
@@ -178,6 +192,9 @@ fi
 
 echo "writing Nacos application properties"
 APP_PROPS="$NACOS_HOME/conf/application.properties"
+if [ -n "$EXISTING_PROPERTIES" ]; then
+  $SUDO install -m 0600 "$EXISTING_PROPERTIES" "$APP_PROPS"
+else
 TMP_PROPS="$WORK_DIR/application.properties"
 if [ -f "$APP_PROPS" ]; then
   sed '/^# AIFAR BEGIN$/,/^# AIFAR END$/d' "$APP_PROPS" > "$TMP_PROPS"
@@ -205,6 +222,7 @@ cat >> "$TMP_PROPS" <<CONF
 # AIFAR END
 CONF
 $SUDO install -m 0644 "$TMP_PROPS" "$APP_PROPS"
+fi
 
 if [ "$MODE" = "cluster" ]; then
   echo "writing Nacos cluster.conf"
@@ -214,13 +232,6 @@ if [ "$MODE" = "cluster" ]; then
   $SUDO install -m 0644 "$WORK_DIR/cluster.conf" "$NACOS_HOME/conf/cluster.conf"
 else
   $SUDO rm -f "$NACOS_HOME/conf/cluster.conf"
-fi
-
-if [ "$DB_ENABLED" = "1" ] && [ "$INIT_DATABASE" = "1" ]; then
-  echo "initializing Nacos MySQL schema"
-  command -v mysql >/dev/null 2>&1 || { echo "mysql client is required when init database is enabled"; exit 1; }
-  MYSQL_PWD="$DB_PASSWORD" mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -e "CREATE DATABASE IF NOT EXISTS \`$DB_NAME\` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;"
-  MYSQL_PWD="$DB_PASSWORD" mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" "$DB_NAME" < "$NACOS_HOME/conf/mysql-schema.sql"
 fi
 
 echo "writing Nacos systemd unit"
@@ -241,7 +252,8 @@ Environment=JVM_XMX=$JVM_XMX
 Environment=JVM_XMN=$JVM_XMN
 Environment="CUSTOM_NACOS_MEMORY=-Xms$JVM_XMS -Xmx$JVM_XMX -Xmn$JVM_XMN"
 ExecStart=$NACOS_HOME/bin/startup.sh -m $MODE
-ExecStop=$NACOS_HOME/bin/shutdown.sh
+# Let systemd send SIGTERM only to this unit. The JVM can exit with 128 + SIGTERM.
+SuccessExitStatus=143
 Restart=on-failure
 RestartSec=5
 LimitNOFILE=65536
@@ -291,7 +303,9 @@ if [ "$READY" != "1" ]; then
   exit 1
 fi
 
-configure_nacos_admin_user
+if [ -z "$EXISTING_PROPERTIES" ]; then
+  configure_nacos_admin_user
+fi
 
 open_firewall_port "$PORT"
 open_firewall_port "$GRPC_PORT"

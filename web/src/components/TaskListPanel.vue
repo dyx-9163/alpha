@@ -54,7 +54,7 @@
                   @click.stop
                   @change="toggleTask(task.id, Boolean($event))"
                 />
-                <span class="task-type">{{ task.type }}</span>
+                <span class="task-type">{{ task.type === 'servers.replace-node' ? t('servers.replaceNode') : task.type }}</span>
               </span>
               <span class="task-category">{{ taskCategoryLabel(taskCategory(task)) }}</span>
             </span>

@@ -19,6 +19,10 @@ export function reorderServers(ids: string[]) {
   return apiPut<{ ids: string[] }>('/servers/order', { ids })
 }
 
+export function replaceServerNode(sourceId: string, targetServerId: string, consumersReady: boolean) {
+  return apiPost<ProbeTaskResponse>(`/servers/${encodeURIComponent(sourceId)}/replace`, { targetServerId, consumersReady })
+}
+
 export function probeServer(id: string) {
   return apiPost<ProbeTaskResponse>(`/servers/${id}/probe`)
 }

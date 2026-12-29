@@ -3,7 +3,7 @@
     <template #actions>
       <el-tooltip :content="deniedText" :disabled="canScanResources" placement="top">
         <span>
-          <el-button :disabled="!canScanResources" @click="rescan">{{ t('common.refresh') }}</el-button>
+          <el-button :disabled="!canScanResources" :loading="scanning" @click="rescan">{{ t('common.refresh') }}</el-button>
         </span>
       </el-tooltip>
     </template>
@@ -54,7 +54,7 @@
             <span class="app-deploy-note">{{ app.deployable ? t('apps.resourceReady') : t('apps.missingResource') }}</span>
             <el-tooltip :content="deployDisabledReason(app)" :disabled="!deployDisabledReason(app)" placement="top">
               <span class="install-button-wrap">
-                <el-button size="small" type="primary" :disabled="Boolean(deployDisabledReason(app))" @click="openInstallDialog(app)">{{ t('apps.install') }}</el-button>
+                <el-button size="small" type="primary" :loading="loadingModulesFor === app.name" :disabled="Boolean(deployDisabledReason(app))" @click="openInstallDialog(app)">{{ t('apps.install') }}</el-button>
               </span>
             </el-tooltip>
           </div>
@@ -213,6 +213,8 @@ const servers = ref<ServerOption[]>([])
 const appSettings = ref<{ defaultDeployDir?: string; maxRequestBodyBytes?: number }>({})
 const credentials = ref<CredentialOption[]>([])
 const installModules = ref<Record<string, AppInstallModuleOption[]>>({})
+const loadingModulesFor = ref('')
+const scanning = ref(false)
 const activeTab = ref('all')
 const category = ref('all')
 const installSubmitting = ref(false)
@@ -479,7 +481,7 @@ function deployDisabledReason(app: AppStoreItem) {
   return ''
 }
 
-function openInstallDialog(app: AppStoreItem) {
+async function openInstallDialog(app: AppStoreItem) {
   const reason = deployDisabledReason(app)
   if (reason) {
     ElMessage.warning(reason)
@@ -490,14 +492,35 @@ function openInstallDialog(app: AppStoreItem) {
     ElMessage.warning(t('apps.missingFrontend'))
     return
   }
+  loadingModulesFor.value = ''
+  if (module.installModulesVersion) {
+    loadingModulesFor.value = app.name
+    try {
+      const query = new URLSearchParams({ version: module.installModulesVersion, lang: locale.value })
+      const modules = await apiGet<AppInstallModuleOption[]>(`/apps/${encodeURIComponent(app.installName)}/install-modules?${query}`)
+      if (loadingModulesFor.value !== app.name || !apps.value.includes(app)) return
+      installModules.value = { ...installModules.value, [app.name]: asArray(modules) }
+    } catch (err) {
+      if (loadingModulesFor.value === app.name) {
+        const message = err instanceof Error ? err.message : String(err)
+        ElMessage.error(t('apps.installModulesLoadFailed', { message }))
+      }
+      return
+    } finally {
+      if (loadingModulesFor.value === app.name) loadingModulesFor.value = ''
+    }
+  }
   moduleDialogApp.value = app
   moduleDialogModule.value = module
   moduleDialogVisible.value = true
 }
 
-async function load() {
+async function loadCatalog() {
   backendCatalog.value = await apiGet<AppCatalogResponse>(`/apps/catalog?lang=${locale.value}`).catch(() => ({}))
-  await loadInstallModules()
+}
+
+async function load() {
+  await loadCatalog()
   instances.value = asArray(await apiGet<AppInstanceTableRecord[] | null>('/apps/instances').catch(() => []))
   servers.value = asArray(await apiGet<ServerOption[] | null>('/servers').catch(() => []))
   credentials.value = asArray(await apiGet<CredentialOption[] | null>('/credentials?status=active').catch(() => []))
@@ -509,18 +532,12 @@ async function rescan() {
     ElMessage.warning(deniedText.value)
     return
   }
-  await apiPost('/resources/rescan')
-  backendCatalog.value = await apiGet<AppCatalogResponse>(`/apps/catalog?lang=${locale.value}`).catch(() => ({}))
-  await loadInstallModules()
-}
-
-async function loadInstallModules() {
+  scanning.value = true
   try {
-    const modules = asArray<AppInstallModuleOption>(await apiGet<AppInstallModuleOption[]>(`/apps/aifar/install-modules?version=runtime-v2&lang=${locale.value}`))
-    installModules.value = { ...installModules.value, aifar: modules }
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err)
-    ElMessage.error(t('apps.installModulesLoadFailed', { message }))
+    await apiPost('/resources/rescan')
+    await loadCatalog()
+  } finally {
+    scanning.value = false
   }
 }
 

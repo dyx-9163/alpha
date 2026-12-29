@@ -22,6 +22,11 @@ func (s *dependencyStore) ListAppInstances() ([]store.AppInstance, error) {
 	return out, nil
 }
 
+func (s *dependencyStore) UpdateAppInstanceStatus(v store.AppInstance) error {
+	_, err := s.SaveAppInstance(v)
+	return err
+}
+
 func (s *dependencyStore) SaveAppInstance(v store.AppInstance) (store.AppInstance, error) {
 	for i := range s.instances {
 		if s.instances[i].ID == v.ID {

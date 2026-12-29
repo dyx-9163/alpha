@@ -7,6 +7,7 @@ import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { findTestBash } from './test-bash.mjs'
 
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url))
 const rootDir = path.resolve(scriptsDir, '..')
@@ -14,7 +15,7 @@ const healthScriptPath = path.join(rootDir, 'extras', 'keepalived', 'check-aggre
 const installerPath = path.join(rootDir, 'extras', 'keepalived', 'install-keepalived-offline.sh')
 const uninstallerPath = path.join(rootDir, 'extras', 'keepalived', 'uninstall-keepalived.sh')
 const selinuxHelperPath = path.join(rootDir, 'extras', 'keepalived', 'configure-selinux.sh')
-const bashPath = 'D:\\tools\\git\\bin\\bash.exe'
+const bashPath = findTestBash()
 const blenderPythonFallback = 'D:\\tools\\Blender 5.1\\5.1\\python\\bin\\python.exe'
 
 function toMsysPath(filePath) {
@@ -27,7 +28,7 @@ function supportsPython3(candidate) {
     ...candidate.prefixArgs,
     '-c',
     'import sys; raise SystemExit(0 if sys.version_info.major == 3 else 1)'
-  ], { encoding: 'utf8' })
+  ], { encoding: 'utf8', timeout: 5000 })
   return result.status === 0
 }
 
@@ -58,12 +59,12 @@ function bashCommand(command) {
   return path.isAbsolute(command) ? toMsysPath(command) : command
 }
 
-function writeRealPythonShim(binPath, pythonArgsPath) {
+function writeRealPythonShim(binPath) {
   writeFileSync(path.join(binPath, 'python3'), `#!/usr/bin/env bash
 PATH="\${PATH#'${toMsysPath(binPath)}':}"
 printf '%s\\0' "\$@" >"\$PYTHON_ARGS_FILE"
 exec ${bashQuote(bashCommand(realPython.command))} ${realPython.prefixArgs.map(bashQuote).join(' ')} "\$@"
-`)
+`, { mode: 0o755 })
 }
 
 function readNulDelimited(filePath) {
@@ -96,7 +97,7 @@ function runHealthHarness(t, {
   mkdirSync(binPath)
   writeFileSync(urlPath, url)
   writeFileSync(curlBodyPath, body)
-  writeRealPythonShim(binPath, pythonArgsPath)
+  writeRealPythonShim(binPath)
   writeFileSync(harnessPath, `#!/usr/bin/env bash
 set -Eeuo pipefail
 source '${toMsysPath(healthScriptPath)}'
@@ -143,7 +144,7 @@ function runParserHarness(t, body) {
   const binPath = path.join(fixture, 'bin')
   const pythonArgsPath = path.join(fixture, 'python-args')
   mkdirSync(binPath)
-  writeRealPythonShim(binPath, pythonArgsPath)
+  writeRealPythonShim(binPath)
   writeFileSync(harnessPath, `#!/usr/bin/env bash
 set -Eeuo pipefail
 source '${toMsysPath(healthScriptPath)}'
@@ -1951,6 +1952,18 @@ const helperRollbackJournalRows = [
   'updated|/aifar/apps/keepalived/etc(/.*)?|old_etc_t|keepalived_etc_t',
   'updated|/aifar/apps/keepalived/libexec(/.*)?|old_exec_t|keepalived_exec_t'
 ]
+
+test('helper rolls back a matching SELinux record before a long listing', (t) => {
+  const pattern = '/aifar/apps/keepalived/sbin/keepalived'
+  const unrelated = Array.from({ length: 2048 }, (_, index) => `/unrelated/mapping-${index}|bin_t`)
+  const result = runSelinuxHelperRollbackHarness(t, {
+    journalRows: [`created|${pattern}|-|keepalived_exec_t`],
+    stateRows: [`${pattern}|keepalived_exec_t`, ...unrelated]
+  })
+  assert.equal(result.status, 0, result.stderr)
+  assert.deepEqual(result.calls, [`delete|${pattern}`])
+  assert.deepEqual(result.state, unrelated)
+})
 
 test('helper SELinux rollback continues after the newest journal row was externally changed', (t) => {
   const result = runSelinuxHelperRollbackHarness(t, {

@@ -8,6 +8,25 @@ import (
 	"time"
 )
 
+// UpdateAppInstanceStatus discards obsolete probe results. A check can finish
+// after replacement, deletion, or a metadata change on a retained member.
+// Never upsert or change ownership here, even on a failed check.
+func (s *Store) UpdateAppInstanceStatus(v AppInstance) error {
+	now := time.Now().UTC()
+	if !now.After(v.UpdatedAt) {
+		now = v.UpdatedAt.Add(time.Millisecond)
+	}
+	// Older cluster inserts stored Go's process-local " m=..." suffix.
+	// SQLite drops it on scan. Compare the full wall time, including nanoseconds.
+	_, err := s.db.Exec(`update app_instances set status=?,metadata=?,updated_at=?,
+		topology=case when topology='' then ? else topology end
+		where id=? and server_id=? and
+		case when instr(updated_at,' m=')>0 then substr(updated_at,1,instr(updated_at,' m=')-1)
+		     else updated_at end = ?`,
+		v.Status, v.Metadata, now, v.Topology, v.ID, v.ServerID, v.UpdatedAt.Round(0).String())
+	return err
+}
+
 func (s *Store) SaveAppInstance(v AppInstance) (AppInstance, error) {
 	now := time.Now()
 	if v.ID == "" {

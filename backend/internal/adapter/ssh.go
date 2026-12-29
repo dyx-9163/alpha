@@ -3,6 +3,7 @@ package adapter
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -37,6 +38,10 @@ func (SSHRemote) Run(ctx context.Context, server store.Server, command string) (
 
 func (SSHRemote) UploadFile(ctx context.Context, server store.Server, localPath, remotePath string, mode os.FileMode) error {
 	return UploadSSHFile(ctx, server, localPath, remotePath, mode)
+}
+
+func (SSHRemote) RunWithInput(ctx context.Context, server store.Server, command string, input []byte) (CommandResult, error) {
+	return runSSHWithInput(ctx, server, command, input)
 }
 
 func (SSHRemote) StreamFile(ctx context.Context, server store.Server, remotePath string, dst io.Writer) (int64, error) {
@@ -88,6 +93,52 @@ func RunSSH(ctx context.Context, server store.Server, command string) (CommandRe
 	result := CommandResult{Stdout: stdout.String(), Stderr: stderr.String()}
 	if err != nil {
 		return result, err
+	}
+	return result, nil
+}
+
+// runSSHWithInput executes one fixed remote command and writes the exact input
+// bytes to that same SSH session. Input is never included in the command,
+// result, or returned error.
+func runSSHWithInput(ctx context.Context, server store.Server, command string, input []byte) (CommandResult, error) {
+	client, err := dialSSH(ctx, server)
+	if err != nil {
+		return CommandResult{}, err
+	}
+	defer client.Close()
+	session, err := client.NewSession()
+	if err != nil {
+		return CommandResult{}, err
+	}
+	defer session.Close()
+	stdin, err := session.StdinPipe()
+	if err != nil {
+		return CommandResult{}, err
+	}
+	var stdout bytes.Buffer
+	stderr := newBoundedSSHStderr(sshStreamStderrLimit)
+	session.Stdout = &stdout
+	session.Stderr = stderr
+	err = runSSHUploadWithContext(ctx, func() {
+		_ = stdin.Close()
+		_ = session.Signal(ssh.SIGKILL)
+		_ = session.Close()
+		_ = client.Close()
+	}, func() error {
+		return session.Run(command)
+	}, func() error {
+		_, copyErr := io.Copy(stdin, bytes.NewReader(input))
+		closeErr := stdin.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+		return closeErr
+	}, func() string {
+		return ""
+	})
+	result := CommandResult{Stdout: stdout.String()}
+	if err != nil {
+		return result, errors.New("SSH command with input failed")
 	}
 	return result, nil
 }

@@ -40,6 +40,11 @@ func (f *fakeStore) ListServers() ([]store.Server, error) {
 	return out, nil
 }
 
+func (s *fakeStore) UpdateAppInstanceStatus(v store.AppInstance) error {
+	_, err := s.SaveAppInstance(v)
+	return err
+}
+
 func (f *fakeStore) SaveAppInstance(v store.AppInstance) (store.AppInstance, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -1069,7 +1074,7 @@ func TestServiceDeletesRedisRemotelyBeforeRemovingInstance(t *testing.T) {
 		t.Fatalf("expected redis instance to be deleted: %+v", s.instances)
 	}
 	joinedCommands := remote.joinedCommands()
-	if !strings.Contains(joinedCommands, `systemctl disable --now "$SERVICE_NAME"`) {
+	if !strings.Contains(joinedCommands, `redis_systemctl "$SERVICE_NAME" disable`) {
 		t.Fatalf("expected remote command to stop redis service: %s", joinedCommands)
 	}
 	if !strings.Contains(joinedCommands, `INSTALL_ROOT='/aifar/apps/redis'`) || !strings.Contains(joinedCommands, `rm -rf "$ROOT"`) {

@@ -20,6 +20,7 @@ type Store interface {
 	GetServer(id string, includeSecret bool) (store.Server, error)
 	ListServers() ([]store.Server, error)
 	SaveAppInstance(v store.AppInstance) (store.AppInstance, error)
+	UpdateAppInstanceStatus(v store.AppInstance) error
 	ListAppInstances() ([]store.AppInstance, error)
 	DeleteAppInstance(id string) error
 }

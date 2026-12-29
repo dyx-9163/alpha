@@ -451,6 +451,10 @@ func (m *Manager) saveSnapshotWithPolicy(ctx context.Context, snapshot store.Sta
 		return ctx.Err()
 	}
 	saved, changed, err := m.store.UpsertStatusSnapshot(snapshot)
+	if errors.Is(err, store.ErrAppInstanceConflict) {
+		// A replacement retired this check's target. Do not publish it.
+		return nil
+	}
 	if err != nil {
 		return err
 	}

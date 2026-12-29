@@ -249,6 +249,7 @@ func (m Module) PlanCheck(ctx context.Context, req registry.CheckRequest) ([]reg
 
 func (m Module) Check(ctx context.Context, req registry.CheckRequest, run registry.RunContext) (registry.InstanceStatus, error) {
 	result, err := m.service.Check(ctx, CheckRequest{
+		Actor:           req.Actor,
 		Instance:        req.Instance,
 		Server:          req.Server,
 		Language:        req.Language,

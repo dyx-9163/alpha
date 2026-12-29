@@ -38,10 +38,11 @@ func TestInstallNacosScriptRendersClusterConfig(t *testing.T) {
 		"nacos_create_user",
 		"nacos_update_user",
 		"waiting for Nacos auth API to accept credential configuration",
-		"warning: unable to authenticate to Nacos for credential configuration after retries",
-		"Nacos readiness is OK, continuing",
+		"/v1/auth/users/admin",
+		"label_service_executable",
 		"Environment=\"CUSTOM_NACOS_MEMORY=-Xms$JVM_XMS -Xmx$JVM_XMX -Xmn$JVM_XMN\"",
 		"ExecStart=$NACOS_HOME/bin/startup.sh -m $MODE",
+		"SuccessExitStatus=143",
 		"Nacos cluster mode requires MySQL database configuration",
 		"systemctl restart \"$SERVICE_NAME\"",
 		"dump_nacos_diagnostics",
@@ -51,11 +52,14 @@ func TestInstallNacosScriptRendersClusterConfig(t *testing.T) {
 			t.Fatalf("rendered script missing %q", want)
 		}
 	}
+	if strings.Contains(script, "ExecStop=") {
+		t.Fatal("systemd must stop only its own Nacos processes")
+	}
 	if strings.Contains(script, `if [ "$NACOS_USER" = "nacos" ] && [ "$NACOS_PASSWORD" = "nacos" ]; then`) {
 		t.Fatalf("default Nacos credentials must still be verified after install")
 	}
-	if strings.Contains(script, "Nacos credential verification failed") {
-		t.Fatalf("credential verification must not fail an otherwise ready Nacos install")
+	if strings.Contains(script, "Nacos readiness is OK, continuing") || strings.Contains(script, "mysql-schema.sql") {
+		t.Fatal("a node must not replay schema or ignore an authentication failure")
 	}
 }
 
@@ -85,7 +89,7 @@ func TestInstallNacosScriptAllowsLocalStandaloneStorage(t *testing.T) {
 	for _, expected := range []string{
 		"MODE='standalone'",
 		"DB_ENABLED=0",
-		"INIT_DATABASE=0",
+		"VERIFY_ONLY=0",
 		`if [ "$DB_ENABLED" = "1" ]; then`,
 		`$SUDO rm -f "$NACOS_HOME/conf/cluster.conf"`,
 	} {

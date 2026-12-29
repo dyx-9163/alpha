@@ -182,10 +182,16 @@ func (s Service) runMySQLCredentialCommand(ctx context.Context, server store.Ser
 	return result, nil
 }
 
-func (s Service) markInnoDBClusterPrimary(instance store.AppInstance, primaryEndpoint string, details map[string]any) error {
-	instances, err := s.store.ListAppInstances()
-	if err != nil {
-		return err
+func (s Service) markInnoDBClusterPrimary(instance store.AppInstance, primaryEndpoint string, details map[string]any, collected bool) error {
+	// Collectors probe every member concurrently. Keep the probed version and
+	// never advance a peer's version ahead of its own pending health update.
+	instances := []store.AppInstance{instance}
+	if !collected {
+		var err error
+		instances, err = s.store.ListAppInstances()
+		if err != nil {
+			return err
+		}
 	}
 	for _, current := range instances {
 		if current.ID == instance.ID && !current.UpdatedAt.Equal(instance.UpdatedAt) {
@@ -197,6 +203,9 @@ func (s Service) markInnoDBClusterPrimary(instance store.AppInstance, primaryEnd
 	for _, candidate := range instances {
 		if !sameMySQLCluster(instance, candidate) {
 			continue
+		}
+		if candidate.ID == instance.ID && candidate.ServerID != instance.ServerID {
+			return nil
 		}
 		matched = true
 		current := appMetadata(candidate)

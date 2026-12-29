@@ -13,6 +13,7 @@
           <el-tooltip :content="props.disabledReason" :disabled="props.canManage || !props.disabledReason" placement="top">
             <span><el-button :loading="props.probing" :disabled="!props.canManage" @click="$emit('probe', server)">{{ t('servers.probe') }}</el-button></span>
           </el-tooltip>
+          <el-button v-if="props.canReplace" @click="$emit('replace', server)">{{ t('servers.replaceNode') }}</el-button>
           <el-tooltip :content="props.disabledReason" :disabled="props.canManage || !props.disabledReason" placement="top">
             <span><el-button type="danger" :disabled="!props.canManage" @click="$emit('remove', server)">{{ t('common.delete') }}</el-button></span>
           </el-tooltip>
@@ -78,15 +79,17 @@ import StatusTag from '../../components/StatusTag.vue'
 import { useI18n } from '../../i18n'
 import type { ServerRecord } from '../types'
 
-const props = withDefaults(defineProps<{ server: ServerRecord | null, probing?: boolean, canManage?: boolean, disabledReason?: string }>(), {
+const props = withDefaults(defineProps<{ server: ServerRecord | null, probing?: boolean, canManage?: boolean, canReplace?: boolean, disabledReason?: string }>(), {
   probing: false,
   canManage: true,
+  canReplace: false,
   disabledReason: ''
 })
 const tab = defineModel<string>('activeTab', { default: 'overview' })
 defineEmits<{
   edit: [server: ServerRecord]
   probe: [server: ServerRecord]
+  replace: [server: ServerRecord]
   remove: [server: ServerRecord]
 }>()
 const { t } = useI18n()

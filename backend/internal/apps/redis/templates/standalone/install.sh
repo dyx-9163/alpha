@@ -63,13 +63,16 @@ make -C "$SRC_DIR" distclean >/dev/null 2>&1 || true
 make -C "$SRC_DIR" BUILD_TLS=no MALLOC=libc -j "$NPROC"
 
 echo "installing Redis files"
-$SUDO systemctl disable --now "$SERVICE_NAME" >/dev/null 2>&1 || true
-$SUDO systemctl disable --now "$LEGACY_SERVICE_NAME" >/dev/null 2>&1 || true
+{{ redisStopHelper }}
+redis_systemctl "$SERVICE_NAME" disable
+redis_systemctl "$LEGACY_SERVICE_NAME" disable
 $SUDO rm -f "/etc/systemd/system/$LEGACY_SERVICE_NAME.service"
 $SUDO mkdir -p "$INSTALL_ROOT/bin" "$CONFIG_DIR" "$DATA_DIR" "$LOG_DIR" "$RUN_DIR" /etc/systemd/system
 for bin in redis-server redis-cli redis-benchmark redis-check-aof redis-check-rdb; do
   $SUDO install -m 0755 "$SRC_DIR/src/$bin" "$INSTALL_ROOT/bin/$bin"
 done
+{{ serviceExecutable }}
+label_service_executable "$INSTALL_ROOT/bin/redis-server" "$INSTALL_ROOT/bin/redis-cli"
 
 {{if .StartService}}
 echo "writing Redis configuration"
@@ -109,7 +112,9 @@ Wants=network-online.target
 [Service]
 Type=simple
 ExecStart=$INSTALL_ROOT/bin/redis-server $CONFIG_FILE
-ExecStop=$INSTALL_ROOT/bin/redis-cli -p $PORT shutdown
+# Redis handles SIGTERM in its main loop, including AOF and RDB persistence.
+KillSignal=SIGTERM
+KillMode=mixed
 Restart=always
 RestartSec=2
 LimitNOFILE=10032

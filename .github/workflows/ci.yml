@@ -25,6 +25,13 @@ jobs:
         with:
           node-version: 22
 
+      - name: Set up Python for script tests
+        if: runner.os == 'Windows'
+        id: script-python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - name: Set up .NET 8
         if: runner.os == 'Windows'
         uses: actions/setup-dotnet@v4
@@ -36,8 +43,17 @@ jobs:
 
       - name: Verify startup and release scripts
         run: pnpm test:scripts
+        env:
+          AIFAR_TEST_PYTHON3: ${{ steps.script-python.outputs.python-path }}
 
       - name: Verify auxiliary tools
+        if: runner.os != 'Windows'
+        run: pnpm test:tools
+
+      - name: Verify auxiliary tools on Windows
+        if: runner.os == 'Windows'
+        # The CMD entry point and release tests launch Windows PowerShell.
+        shell: powershell
         run: pnpm test:tools
 
       - name: Test AIFAR Bundle Packager

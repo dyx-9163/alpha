@@ -26,7 +26,8 @@ var innodbClusterStartScriptTemplate string
 var disasterRebuildScriptTemplate string
 
 var mysqlScriptFuncs = selinux.AddTemplateFuncs(template.FuncMap{
-	"shq": installerkit.ShellQuote,
+	"serviceExecutable": selinux.ServiceExecutable,
+	"shq":               installerkit.ShellQuote,
 })
 
 func installStandaloneScript(req InstallScriptRequest) (string, error) {

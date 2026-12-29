@@ -527,6 +527,15 @@ func runDisasterStopGRScript(t *testing.T, environment map[string]string, missin
 	if err := os.WriteFile(filepath.Join(workDir, "secret-context.cnf"), []byte("[client]\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	for _, name := range []string{"awk", "stat"} {
+		executable, err := exec.LookPath(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(executable, filepath.Join(fakeBin, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	writeDisasterShellFake(t, filepath.Join(fakeBin, "id"), `if [ "${1:-}" != "-u" ]; then exit 64; fi; if [ -n "${FAKE_UID:-}" ]; then printf '%s\n' "$FAKE_UID"; else /usr/bin/id -u; fi`)
 	writeDisasterShellFake(t, filepath.Join(fakeBin, "sudo"), `if [ "${FAKE_SUDO_FAIL:-0}" = "1" ]; then exit 70; fi; if [ "${1:-}" = "-n" ]; then shift; fi; exec "$@"`)
 	writeDisasterShellFake(t, filepath.Join(fakeBin, "systemctl"), `
@@ -547,13 +556,13 @@ esac`)
 	writeDisasterShellFake(t, filepath.Join(installRoot, "mysql-shell", "bin", "mysqlsh"), `
 case "${FAKE_MYSQLSH:-count1}" in
   auth-failure) exit 75 ;;
-  malformed) printf 'not-a-count\n'; exit 0 ;;
-  count0) printf '0\n'; exit 0 ;;
+  malformed) printf '__AIFAR_MEMBER_COUNT__\tnot-a-count\n'; exit 0 ;;
+  count0) printf '__AIFAR_MEMBER_COUNT__\t0\n'; exit 0 ;;
   stop-failure)
-    case "$*" in *STOP*GROUP_REPLICATION*) exit 76 ;; *) printf '1\n'; exit 0 ;; esac
+    case "$*" in *STOP*GROUP_REPLICATION*) exit 76 ;; *) printf '__AIFAR_MEMBER_COUNT__\t1\n'; exit 0 ;; esac
     ;;
   *)
-    case "$*" in *STOP*GROUP_REPLICATION*) exit 0 ;; *) printf '1\n'; exit 0 ;; esac
+    case "$*" in *STOP*GROUP_REPLICATION*) exit 0 ;; *) printf '__AIFAR_MEMBER_COUNT__\t1\n'; exit 0 ;; esac
     ;;
 esac`)
 	if missingBinary != "" {
@@ -580,7 +589,7 @@ esac`)
 		t.Fatal(err)
 	}
 	command := exec.Command(shell, disasterShellPath(scriptPath), "stop-gr")
-	command.Env = append(os.Environ(), "PATH="+disasterShellPath(fakeBin)+":/usr/bin:/bin")
+	command.Env = append(os.Environ(), "PATH="+disasterShellPath(fakeBin))
 	for key, value := range environment {
 		command.Env = append(command.Env, key+"="+value)
 	}

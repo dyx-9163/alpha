@@ -297,7 +297,24 @@ type logicalLinuxResult struct {
 
 func setupLogicalScriptLinux(t *testing.T, kind logicalScriptKind) logicalLinuxPaths {
 	t.Helper()
-	root := t.TempDir()
+	// The executable trust check rejects world-writable ancestors such as /tmp.
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, err = filepath.EvalSymlinks(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.MkdirTemp(home, ".aifar-logical-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(root); err != nil {
+			t.Error(err)
+		}
+	})
 	oldBackupRoot, oldInstallRoot := mysqlBackupWorkRoot, mysqlInstallRoot
 	mysqlBackupWorkRoot, mysqlInstallRoot = filepath.Join(root, "backup"), filepath.Join(root, "mysql")
 	t.Cleanup(func() { mysqlBackupWorkRoot, mysqlInstallRoot = oldBackupRoot, oldInstallRoot })
@@ -428,7 +445,7 @@ func exactLogicalBackupJS(dumpPath string) string {
   compression: "zstd",
   users: false,
   showProgress: false,
-  excludeSchemas: ["information_schema", "mysql", "mysql_innodb_cluster_metadata", "performance_schema", "sys"]
+  includeSchemas: ["aifar_business"]
 };
 if (32 > 0) {
   options.maxRate = "32M";
