@@ -78,7 +78,7 @@ func NewWithRealtime(cfg config.Config, s *store.Store, tasks *worker.Manager, e
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer, api.securityHeaders, api.limitRequestBody)
 	r.Route("/api/v2", func(r chi.Router) {
-		r.Use(api.spaceGate)
+		r.Use(api.spaceGate, api.retentionTraffic)
 		r.Get("/health/live", api.healthLive)
 		r.Get("/health/ready", api.healthReady)
 		r.Post("/auth/login", api.login)

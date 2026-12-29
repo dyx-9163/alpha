@@ -34,6 +34,8 @@ function panel(canManage = true) {
         ElInputNumber: { name: 'ElInputNumber', props: ['modelValue'], template: '<output>{{ modelValue }}</output>' },
         ElInput: { name: 'ElInput', template: '<input/>' },
         ElSwitch: { name: 'ElSwitch', template: '<div/>' },
+        ElSelect: { name: 'ElSelect', props: ['modelValue'], template: '<div><slot/></div>' },
+        ElOption: { props: ['label'], template: '<span>{{ label }}</span>' },
         StatusTag: { props: ['label'], template: '<strong>{{ label }}</strong>' },
         RouterLink: { template: '<a><slot/></a>' }
       }
@@ -80,6 +82,48 @@ describe('log maintenance', () => {
     expect(wrapper.text()).toContain('job-1')
     expect(wrapper.text()).toContain('已删除 25 行')
     expect(wrapper.text()).toContain('任务日志20')
+    wrapper.unmount()
+  })
+
+  it('keeps legacy pacing until a mode is selected and validates the new interval', async () => {
+    const wrapper = panel()
+    await flushPromises()
+    const select = wrapper.getComponent({ name: 'ElSelect' })
+    expect(select.props('modelValue')).toBe('conservative')
+    select.vm.$emit('change', 'fast')
+    await flushPromises()
+    const fields = wrapper.findAllComponents({ name: 'ElInputNumber' })
+    expect(fields[2].props('modelValue')).toBe(500)
+    expect(fields[3].props('modelValue')).toBe(1)
+    fields[3].vm.$emit('update:modelValue', 0)
+    await flushPromises()
+    const save = () => wrapper.findAll('button').find(b => b.text() === '保存')!
+    expect(save().attributes('disabled')).toBeUndefined()
+    select.vm.$emit('change', 'smart')
+    await flushPromises()
+    expect(fields[3].props('modelValue')).toBe(5)
+    fields[3].vm.$emit('update:modelValue', 0)
+    await flushPromises()
+    expect(save().attributes('disabled')).toBeDefined()
+    fields[3].vm.$emit('update:modelValue', 5)
+    await flushPromises()
+    await save().trigger('click')
+    expect(apiPut).toHaveBeenCalledWith('/maintenance/retention', { ...policy, mode: 'smart', intervalMs: 5, batchSize: 500 })
+    wrapper.unmount()
+  })
+
+  it('reports the active mode, yield state and live estimates independently of the next policy', async () => {
+    vi.mocked(apiGet).mockResolvedValueOnce({
+      ...running, state: { ...running.state, runPolicy: { ...policy, mode: 'smart' } },
+      live: { reason: 'job', limit: 125, rowsPerSecond: 121, etaSeconds: 118, sleepMs: 250, queueMs: 2, transactionMs: 12 }
+    })
+    const wrapper = panel()
+    await flushPromises()
+    expect(wrapper.text()).toContain('本轮模式智能')
+    expect(wrapper.text()).toContain('等待其他任务完成')
+    expect(wrapper.text()).toContain('121 条/秒')
+    expect(wrapper.text()).toContain('约 2 分钟')
+    expect(wrapper.text()).toContain('事务耗时 12 毫秒')
     wrapper.unmount()
   })
 

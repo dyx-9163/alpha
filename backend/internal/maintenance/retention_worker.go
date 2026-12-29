@@ -42,8 +42,14 @@ func (s RetentionState) step() int {
 }
 
 type throttle struct {
-	limit, slow   int
-	nextDiskCheck time.Time
+	limit, slow      int
+	nextDiskCheck    time.Time
+	cost, wait       time.Duration
+	reason           string
+	slowAPI          bool
+	sample           store.RetentionTiming
+	since            time.Time
+	removed, scanned int64
 }
 
 // Measure the entire batch including any wait for Panel's single connection.
@@ -62,12 +68,12 @@ func (t *throttle) adjust(p RetentionPolicy, elapsed time.Duration) time.Duratio
 }
 
 func (c *RetentionController) run(ctx context.Context, logger worker.Logger, lang string, s RetentionState, steps []taskplan.Step, deadline time.Time) error {
-	t := throttle{limit: min(100, s.RunPolicy.BatchSize)}
+	t := throttle{limit: min(100, s.RunPolicy.BatchSize), since: time.Now(), removed: deletedRows(s), scanned: s.Scanned}
 	logger.StartTarget(target)
 	for _, step := range steps {
 		logger.StartStep(target, step.Name, step.Title, step.Order)
 		for s.step() == step.Order {
-			started := time.Now()
+			started, table := time.Now(), s.Table
 			err := c.batch(ctx, &s, &t, deadline, lang)
 			if err != nil {
 				status := "failed"
@@ -81,7 +87,11 @@ func (c *RetentionController) run(ctx context.Context, logger worker.Logger, lan
 			if s.Table == "done" {
 				break
 			}
-			delay := t.adjust(s.RunPolicy, time.Since(started))
+			delay := t.wait
+			if delay == 0 {
+				delay = t.tune(s.RunPolicy, time.Since(started), table != s.Table)
+			}
+			c.publish(&t, s, delay, t.reason)
 			select {
 			case <-ctx.Done():
 			case <-time.After(min(delay, deadline.Sub(c.now()))):
@@ -89,11 +99,7 @@ func (c *RetentionController) run(ctx context.Context, logger worker.Logger, lan
 		}
 		logger.FinishStep(target, step.Name, "success", "")
 	}
-	var deleted int64
-	for _, n := range s.Deleted {
-		deleted += n
-	}
-	logger.Info(i18n.Text(lang, "retention.summary"), s.Scanned, deleted)
+	logger.Info(i18n.Text(lang, "retention.summary"), s.Scanned, deletedRows(s))
 	logger.FinishTarget(target, "success", "")
 	return nil
 }
@@ -113,7 +119,13 @@ func (c *RetentionController) batch(ctx context.Context, s *RetentionState, t *t
 		s.Reason = "window"
 	case t.slow >= 3:
 		s.Reason = "busy"
-	case c.freeSpace != nil && !now.Before(t.nextDiskCheck):
+	default:
+		t.wait, t.reason = c.yield(t, s)
+		if t.wait > 0 {
+			return nil
+		}
+	}
+	if s.Reason == "" && c.freeSpace != nil && !now.Before(t.nextDiskCheck) {
 		var free uint64
 		free, err = c.freeSpace()
 		if err == nil && free < 256<<20 {
@@ -126,7 +138,7 @@ func (c *RetentionController) batch(ctx context.Context, s *RetentionState, t *t
 		batchCtx, cancel := context.WithTimeout(ctx, min(2*time.Second, deadline.Sub(now)))
 		defer cancel()
 		next := *s
-		_, err = c.db.RetentionBatch(batchCtx, s.RetentionCursor, s.AuditCutoff, s.TaskCutoff, t.limit, func(cursor store.RetentionCursor) (string, error) {
+		_, err = c.db.MeasureRetentionBatch(batchCtx, s.RetentionCursor, s.AuditCutoff, s.TaskCutoff, t.limit, func(cursor store.RetentionCursor) (string, error) {
 			next.RetentionCursor = cursor
 			next.Status, next.UpdatedAt = "running", c.now()
 			if cursor.Table == "done" {
@@ -134,7 +146,7 @@ func (c *RetentionController) batch(ctx context.Context, s *RetentionState, t *t
 			}
 			b, e := json.Marshal(next)
 			return string(b), e
-		})
+		}, &t.sample)
 		if err == nil {
 			*s = next
 			return nil

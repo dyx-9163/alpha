@@ -27,6 +27,7 @@ var (
 )
 
 type RetentionPolicy struct {
+	Mode       string `json:"mode,omitempty"`
 	Enabled    bool   `json:"enabled"`
 	Time       string `json:"time"`
 	AuditDays  int    `json:"auditDays"`
@@ -38,9 +39,21 @@ type RetentionPolicy struct {
 
 func (p RetentionPolicy) valid() bool {
 	_, err := time.Parse("15:04", p.Time)
+	switch p.Mode {
+	case "", "conservative", "smart":
+		if p.IntervalMS < 5 {
+			return false
+		}
+	case "fast":
+		if p.IntervalMS < 0 {
+			return false
+		}
+	default:
+		return false
+	}
 	return len(p.Time) == 5 && err == nil &&
 		p.AuditDays >= 0 && p.AuditDays <= 3650 && p.TaskDays >= 0 && p.TaskDays <= 3650 && p.AuditDays+p.TaskDays > 0 &&
-		p.BatchSize >= 10 && p.BatchSize <= 500 && p.IntervalMS >= 5 && p.IntervalMS <= 5000 && p.MaxMinutes >= 1 && p.MaxMinutes <= 720
+		p.BatchSize >= 10 && p.BatchSize <= 500 && p.IntervalMS <= 5000 && p.MaxMinutes >= 1 && p.MaxMinutes <= 720
 }
 
 type RetentionState struct {
@@ -83,15 +96,18 @@ func (s RetentionState) validRun() bool {
 }
 
 type RetentionView struct {
-	Policy     RetentionPolicy `json:"policy"`
-	State      RetentionState  `json:"state"`
-	ServerTime time.Time       `json:"serverTime"`
-	NextRunAt  time.Time       `json:"nextRunAt,omitzero"`
+	Live       *RetentionMetrics `json:"live,omitempty"`
+	Policy     RetentionPolicy   `json:"policy"`
+	State      RetentionState    `json:"state"`
+	ServerTime time.Time         `json:"serverTime"`
+	NextRunAt  time.Time         `json:"nextRunAt,omitzero"`
 }
 
 // One controller per Panel database (protected by the Panel process lock).
 // Commands and individual commits serialize here. Never sleep holding mu.
 type RetentionController struct {
+	traffic   foreground
+	live      RetentionMetrics
 	mu        sync.Mutex
 	db        *store.Store
 	tasks     *worker.Manager
@@ -117,7 +133,7 @@ func (c *RetentionController) Policy() (RetentionPolicy, error) {
 	}
 	if raw == "" {
 		cfg := c.defaults()
-		return RetentionPolicy{Time: "02:00", AuditDays: cfg.AuditRetentionDays, TaskDays: cfg.TaskRetentionDays, BatchSize: 200, IntervalMS: 25, MaxMinutes: 30}, nil
+		return RetentionPolicy{Mode: "smart", Time: "02:00", AuditDays: cfg.AuditRetentionDays, TaskDays: cfg.TaskRetentionDays, BatchSize: 500, IntervalMS: 5, MaxMinutes: 30}, nil
 	}
 	var p RetentionPolicy
 	if json.Unmarshal([]byte(raw), &p) != nil || !p.valid() {
@@ -202,6 +218,10 @@ func (c *RetentionController) View() (RetentionView, error) {
 	}
 	now := c.now()
 	v.ServerTime = now
+	if v.State.active() {
+		live := c.live
+		v.Live = &live
+	}
 	if v.State.policyHold(v.Policy) {
 		v.State.Reason = "policy"
 	}
@@ -345,7 +365,8 @@ func (c *RetentionController) start(actor, lang string, resume, scheduled bool) 
 	}
 	if err == nil {
 		deadline := now.Add(time.Duration(s.RunPolicy.MaxMinutes) * time.Minute)
-		task, err = c.tasks.StartExistingWithLanguage(task, lang, func(ctx context.Context, logger worker.Logger) error {
+		c.live = RetentionMetrics{}
+		task, err = c.tasks.StartRetention(task, lang, func(ctx context.Context, logger worker.Logger) error {
 			return c.run(ctx, logger, lang, s, steps, deadline)
 		})
 	}

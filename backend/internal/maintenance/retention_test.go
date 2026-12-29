@@ -244,6 +244,7 @@ func TestRetentionBackupConflictAndQueueCancellation(t *testing.T) {
 
 func TestRetentionThrottleBacksOffAndPauses(t *testing.T) {
 	c, p := retentionFixture(t)
+	p.Mode, p.BatchSize = "conservative", 200
 	limiter := throttle{limit: 100}
 	for i := 0; i < 10; i++ {
 		limiter.adjust(p, time.Millisecond)

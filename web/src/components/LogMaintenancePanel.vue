@@ -20,12 +20,18 @@
           <el-form-item :label="t('retention.time')">
             <el-input v-model="draft.time" type="time" />
           </el-form-item>
+          <el-form-item :label="t('retention.mode')">
+            <el-select :model-value="draft.mode || 'conservative'" @change="setMode">
+              <el-option v-for="mode in modes" :key="mode" :value="mode" :label="t('retention.mode.' + mode)" />
+            </el-select>
+          </el-form-item>
           <el-form-item v-for="field in fields" :key="field.key" :label="t('retention.' + field.key)">
             <el-input-number v-model="draft[field.key]" :min="field.min" :max="field.max" :step="1" step-strictly controls-position="right" />
           </el-form-item>
         </el-form>
         <p v-if="validationError" class="error" role="alert">{{ validationError }}</p>
         <p v-else-if="dirty" class="notice">{{ t('retention.unsaved') }}</p>
+        <p>{{ t('retention.tip.' + (draft.mode || 'conservative')) }}</p>
         <p>{{ t('retention.scope') }}</p>
         <p>{{ t('retention.windowNote') }}</p>
         <p v-if="inProgress" class="notice">{{ t('retention.nextPolicy') }}</p>
@@ -58,6 +64,15 @@
           <dl class="facts">
             <div v-for="item in details" :key="item.label"><dt>{{ item.label }}</dt><dd>{{ item.value }}</dd></div>
           </dl>
+          <template v-if="report.live && canPause">
+            <dl class="counts">
+              <div><dt>{{ t('retention.rate') }}</dt><dd>{{ t('retention.rowsSec', { count: report.live.rowsPerSecond }) }}</dd></div>
+              <div><dt>{{ t('retention.eta') }}</dt><dd>{{ eta }}</dd></div>
+              <div><dt>{{ t('retention.nextBatch') }}</dt><dd>{{ report.live.limit || '—' }}</dd></div>
+              <div><dt>{{ t('retention.pacing') }}</dt><dd>{{ t('retention.pace.' + (report.live.reason || 'normal')) }}</dd></div>
+            </dl>
+            <p>{{ t('retention.timing', { wait: report.live.queueMs, work: report.live.transactionMs, sleep: report.live.sleepMs }) }}</p>
+          </template>
           <h3>{{ t('retention.deleted', { count: totalDeleted }) }}</h3>
           <dl class="counts">
             <div v-for="table in tables" :key="table"><dt>{{ tableLabel(table) }}</dt><dd>{{ state.deleted?.[table] ?? 0 }}</dd></div>
@@ -76,7 +91,10 @@ import { confirmAction } from '../composables/useConfirmAction'
 import { useI18n } from '../i18n'
 import StatusTag from './StatusTag.vue'
 
+const modes = ['conservative', 'smart', 'fast'] as const
+type Mode = typeof modes[number]
 type Policy = {
+  mode?: Mode
   enabled: boolean
   time: string
   auditDays: number
@@ -86,6 +104,15 @@ type Policy = {
   maxMinutes: number
 }
 type Retention = {
+  live?: {
+    limit: number
+    sleepMs: number
+    queueMs: number
+    transactionMs: number
+    rowsPerSecond: number
+    etaSeconds?: number
+    reason?: string
+  }
   policy: Policy
   serverTime: string
   nextRunAt?: string
@@ -94,6 +121,7 @@ type Retention = {
     taskId?: string
     trigger?: 'manual' | 'scheduled'
     reason?: 'manual' | 'window' | 'interrupted' | 'error' | 'lowDisk' | 'busy' | 'policy'
+    runPolicy?: Policy
     startedAt?: string
     updatedAt?: string
     auditCutoff?: string
@@ -108,26 +136,37 @@ const props = defineProps<{ active: boolean, canManage: boolean, disabledReason:
 const emit = defineEmits<{ recheckSpace: [] }>()
 const { t } = useI18n()
 const endpoint = '/maintenance/retention'
-const fields = [
+const fields = computed(() => [
   { key: 'auditDays', min: 0, max: 3650 },
   { key: 'taskDays', min: 0, max: 3650 },
   { key: 'batchSize', min: 10, max: 500 },
-  { key: 'intervalMs', min: 5, max: 5000 },
+  { key: 'intervalMs', min: draft.value?.mode === 'fast' ? 0 : 5, max: 5000 },
   { key: 'maxMinutes', min: 1, max: 720 }
-] as const
+] as const)
 const tables = ['audit_logs', 'tasks', 'task_logs', 'task_steps', 'task_targets', 'status_snapshot_history', 'alert_events']
 const report = ref<Retention>()
 const draft = ref<Policy>()
 const state = computed(() => report.value?.state)
 const dirty = computed(() => {
   const saved = report.value?.policy
-  return !!saved && !!draft.value && (Object.keys(saved) as (keyof Policy)[]).some(key => draft.value?.[key] !== saved[key])
+  return !!saved && !!draft.value && (Object.keys(draft.value) as (keyof Policy)[]).some(key => draft.value?.[key] !== saved[key])
+})
+function setMode(mode: Mode) {
+  if (!draft.value) return
+  draft.value.mode = mode
+  draft.value.batchSize = mode === 'conservative' ? 200 : 500
+  draft.value.intervalMs = { conservative: 25, smart: 5, fast: 1 }[mode]
+}
+const eta = computed(() => {
+  const seconds = report.value?.live?.etaSeconds
+  if (!seconds) return '—'
+  return seconds < 60 ? t('retention.seconds', { count: seconds }) : t('retention.minutes', { count: Math.ceil(seconds / 60) })
 })
 const validationError = computed(() => {
   const p = draft.value
   if (!p) return ''
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(p.time)) return t('retention.invalidTime')
-  for (const { key, min, max } of fields) {
+  for (const { key, min, max } of fields.value) {
     if (!Number.isInteger(p[key]) || p[key] < min || p[key] > max) {
       return t('retention.invalidRange', { field: t('retention.' + key), min, max })
     }
@@ -150,6 +189,7 @@ function tableLabel(table?: string) {
   return tables.includes(table) || table === 'done' ? t('retention.table.' + table) : table
 }
 const details = computed(() => [
+  { label: t('retention.runMode'), value: t('retention.mode.' + (state.value?.runPolicy?.mode || 'conservative')) },
   { label: t('retention.started'), value: timestamp(state.value?.startedAt) },
   { label: t('retention.updated'), value: timestamp(state.value?.updatedAt) },
   { label: t('retention.auditCutoff'), value: timestamp(state.value?.auditCutoff) },
@@ -265,7 +305,7 @@ async function act(action: Action) {
       const previous = action === 'resume' ? state.value : undefined
       report.value = {
         ...report.value,
-        state: { scanned: 0, deleted: {}, ...previous, ...result, trigger: 'manual', reason: undefined }
+        state: { scanned: 0, deleted: {}, runPolicy: policy, ...previous, ...result, trigger: 'manual', reason: undefined }
       }
       reload = true
     } else {

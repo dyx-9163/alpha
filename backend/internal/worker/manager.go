@@ -138,6 +138,30 @@ func (m *Manager) StartWithLanguage(taskType, target, actor, lang string, job Jo
 }
 
 func (m *Manager) StartExistingWithLanguage(task store.Task, lang string, job Job) (store.Task, error) {
+	return m.startExisting(task, lang, job, false)
+}
+
+// RetentionController admits just one cleanup. It yields between transactions
+// and must not occupy the only deployment slot while waiting for other work.
+func (m *Manager) StartRetention(task store.Task, lang string, job Job) (store.Task, error) {
+	if task.Type != "maintenance.retention.run" {
+		return task, errors.New("invalid retention task")
+	}
+	return m.startExisting(task, lang, job, true)
+}
+
+func (m *Manager) HasOtherJobs(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for other := range m.languages {
+		if other != id {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Manager) startExisting(task store.Task, lang string, job Job, retention bool) (store.Task, error) {
 	if task.ID == "" {
 		return task, errors.New("task id is required")
 	}
@@ -175,11 +199,13 @@ func (m *Manager) StartExistingWithLanguage(task store.Task, lang string, job Jo
 		lockHeartbeatCtx, stopLockHeartbeat := context.WithCancel(ctx)
 		defer stopLockHeartbeat()
 		go m.heartbeatOperationLocks(lockHeartbeatCtx, task.ID)
-		if !m.acquireSlot(ctx) {
-			m.finalizeTask(task.ID, "cancelled", ctx.Err().Error())
-			return
+		if !retention {
+			if !m.acquireSlot(ctx) {
+				m.finalizeTask(task.ID, "cancelled", ctx.Err().Error())
+				return
+			}
+			defer m.releaseSlot()
 		}
-		defer m.releaseSlot()
 		_ = m.store.UpdateTaskStatus(task.ID, "running", "")
 		m.publishTaskEvent(task.ID, "running")
 		m.AppendLog(task.ID, "info", i18n.Text(lang, "worker.taskStarted"))

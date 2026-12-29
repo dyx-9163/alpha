@@ -6,12 +6,24 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 
 	"aifar-deployment/backend/internal/i18n"
 	"aifar-deployment/backend/internal/maintenance"
 )
 
 func (a *API) StartRetentionScheduler(ctx context.Context) { go a.retention.Schedule(ctx) }
+
+// Stream lifetimes do not represent foreground SQLite demand.
+func (a *API) retentionTraffic(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		if !strings.HasSuffix(path, "/events") && !strings.HasSuffix(path, "/ws") && !strings.HasPrefix(path, "/api/v2/health") {
+			defer a.retention.Foreground(r.Method != http.MethodGet && r.Method != http.MethodHead)()
+		}
+		next.ServeHTTP(w, r)
+	})
+}
 
 func writeRetentionError(w http.ResponseWriter, r *http.Request, err error) {
 	lang := languageFromRequest(r)
@@ -38,26 +50,31 @@ func (a *API) putRetention(w http.ResponseWriter, r *http.Request) {
 	// False and zero are meaningful. Do not silently disable a category when
 	// a client omits the corresponding field or sends null.
 	var req struct {
+		Mode       string `json:"mode"`
 		Enabled    *bool  `json:"enabled"`
 		AuditDays  *int   `json:"auditDays"`
 		TaskDays   *int   `json:"taskDays"`
 		Time       string `json:"time"`
 		BatchSize  int    `json:"batchSize"`
-		IntervalMS int    `json:"intervalMs"`
+		IntervalMS *int   `json:"intervalMs"`
 		MaxMinutes int    `json:"maxMinutes"`
 	}
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
-	if d.Decode(&req) != nil || d.Decode(new(any)) != io.EOF || req.Enabled == nil || req.AuditDays == nil || req.TaskDays == nil {
+	if d.Decode(&req) != nil || d.Decode(new(any)) != io.EOF || req.Enabled == nil || req.AuditDays == nil || req.TaskDays == nil || req.IntervalMS == nil {
 		writeRetentionError(w, r, maintenance.ErrRetentionPolicy)
 		return
 	}
-	p := maintenance.RetentionPolicy{Enabled: *req.Enabled, Time: req.Time, AuditDays: *req.AuditDays, TaskDays: *req.TaskDays, BatchSize: req.BatchSize, IntervalMS: req.IntervalMS, MaxMinutes: req.MaxMinutes}
+	p := maintenance.RetentionPolicy{Mode: req.Mode, Enabled: *req.Enabled, Time: req.Time, AuditDays: *req.AuditDays, TaskDays: *req.TaskDays, BatchSize: req.BatchSize, IntervalMS: *req.IntervalMS, MaxMinutes: req.MaxMinutes}
 	if err := a.retention.SavePolicy(p); err != nil {
 		writeRetentionError(w, r, err)
 		return
 	}
-	a.audit(r, "maintenance.retention.policy", "control-plane", "success", i18n.Text(languageFromRequest(r), "retention.policy", p.Enabled, p.Time, p.AuditDays, p.TaskDays, p.BatchSize, p.IntervalMS, p.MaxMinutes))
+	mode := p.Mode
+	if mode == "" {
+		mode = "conservative"
+	}
+	a.audit(r, "maintenance.retention.policy", "control-plane", "success", i18n.Text(languageFromRequest(r), "retention.policy", p.Enabled, p.Time, p.AuditDays, p.TaskDays, p.BatchSize, p.IntervalMS, p.MaxMinutes, mode))
 	a.getRetention(w, r)
 }
 

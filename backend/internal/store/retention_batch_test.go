@@ -61,6 +61,34 @@ func retentionStep(t *testing.T, s *Store, c RetentionCursor, audit, tasks time.
 	return saved
 }
 
+func TestRetentionMeasureAndEstimate(t *testing.T) {
+	s := retentionTestStore(t)
+	conn, err := s.db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	busy := s.RetentionBusy()
+	if err = conn.Close(); err != nil || !busy || s.RetentionBusy() {
+		t.Fatalf("connection availability: %v, %v", busy, err)
+	}
+	var timing RetentionTiming
+	if _, err = s.MeasureRetentionBatch(t.Context(), RetentionCursor{}, time.Now(), time.Now(), 10, retentionJSON, &timing); err != nil || timing.Transaction <= 0 || timing.Contended || s.RetentionBusy() {
+		t.Fatalf("timing: %+v, %v", timing, err)
+	}
+	c := RetentionCursor{Table: "audit_logs", After: 10, Max: map[string]int64{"audit_logs": 20, "task_logs": 40, "alert_events": 30}}
+	if c.RemainingSpan(true, false) != 10 || c.RemainingSpan(false, true) != 70 || c.RemainingSpan(true, true) != 80 {
+		t.Fatal("disabled categories included")
+	}
+	c.Table = "task_logs"
+	if c.RemainingSpan(true, true) != 60 {
+		t.Fatal("counted completed table")
+	}
+	c.Table = "done"
+	if c.RemainingSpan(true, true) != 0 {
+		t.Fatal("counted remaining rows after completion")
+	}
+}
+
 func TestRetentionBatchBoundedChildrenAndResume(t *testing.T) {
 	s := retentionTestStore(t)
 	cutoff := time.Now().UTC()

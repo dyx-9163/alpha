@@ -72,6 +72,24 @@ func TestRetentionHTTPRequiresSettingsManage(t *testing.T) {
 	}
 }
 
+func TestRetentionHTTPSpeedMode(t *testing.T) {
+	api, db, secret := newAuthzTestAPI(t)
+	token := issueTestToken(t, db, secret, "admin", "admin")
+	fast := strings.Replace(retentionPolicyJSON, `"intervalMs":25`, `"mode":"fast","intervalMs":0`, 1)
+	for _, invalid := range []string{
+		strings.Replace(fast, "fast", "other", 1),
+		strings.Replace(fast, "fast", "smart", 1),
+		strings.Replace(fast, `"intervalMs":0,`, "", 1),
+		strings.Replace(fast, `"intervalMs":0`, `"intervalMs":null`, 1),
+	} {
+		retentionHTTP(t, api, token, http.MethodPut, retentionURL, invalid, http.StatusBadRequest)
+	}
+	saved := retentionHTTP(t, api, token, http.MethodPut, retentionURL, fast, http.StatusOK)
+	if saved.Policy["mode"] != "fast" || saved.Policy["intervalMs"] != float64(0) {
+		t.Fatalf("unexpected fast settings %+v", saved)
+	}
+}
+
 func TestRetentionHTTPAdminPolicy(t *testing.T) {
 	api, db, secret := newAuthzTestAPI(t)
 	token := issueTestToken(t, db, secret, "admin", "admin")
@@ -79,7 +97,7 @@ func TestRetentionHTTPAdminPolicy(t *testing.T) {
 		return retentionHTTP(t, api, token, http.MethodGet, retentionURL, "", http.StatusOK)
 	}
 	initial := get()
-	defaults := map[string]any{"enabled": false, "time": "02:00", "auditDays": 180.0, "taskDays": 90.0, "batchSize": 200.0, "intervalMs": 25.0, "maxMinutes": 30.0}
+	defaults := map[string]any{"enabled": false, "time": "02:00", "auditDays": 180.0, "taskDays": 90.0, "mode": "smart", "batchSize": 500.0, "intervalMs": 5.0, "maxMinutes": 30.0}
 	if !reflect.DeepEqual(initial.Policy, defaults) || initial.State.Status != "idle" || !initial.NextRunAt.IsZero() {
 		t.Fatalf("unexpected defaults: %+v", initial)
 	}

@@ -26,17 +26,62 @@ type RetentionCursor struct {
 	Deleted map[string]int64 `json:"deleted"`
 }
 
+// RemainingSpan estimates work without a COUNT across the history tables.
+// Deleted rowids can leave gaps, so this is not an exact record count.
+func (c RetentionCursor) RemainingSpan(audit, tasks bool) int64 {
+	index := slices.Index(retentionTables, c.Table)
+	if index < 0 {
+		return 0
+	}
+	var total int64
+	for _, name := range retentionTables[index:] {
+		if name == "audit_logs" && !audit || name != "audit_logs" && !tasks {
+			continue
+		}
+		n := c.Max[name]
+		if name == c.Table {
+			n -= c.After
+		}
+		total += max(0, n)
+	}
+	return total
+}
+
+func (s *Store) RetentionBusy() bool { return s.db.Stats().InUse > 0 }
+
+type RetentionTiming struct {
+	Queue, Transaction time.Duration
+	Contended          bool
+}
+
 // RetentionBatch commits at most one bounded rowid window and its checkpoint
 // together. The caller supplies the same cutoffs for the lifetime of a cursor.
 // checkpoint must only serialize state: the transaction holds the DB connection.
 func (s *Store) RetentionBatch(ctx context.Context, cursor RetentionCursor, auditCutoff, taskCutoff time.Time, limit int, checkpoint func(RetentionCursor) (string, error)) (RetentionCursor, error) {
+	return s.MeasureRetentionBatch(ctx, cursor, auditCutoff, taskCutoff, limit, checkpoint, &RetentionTiming{})
+}
+
+func (s *Store) MeasureRetentionBatch(ctx context.Context, cursor RetentionCursor, auditCutoff, taskCutoff time.Time, limit int, checkpoint func(RetentionCursor) (string, error), timing *RetentionTiming) (RetentionCursor, error) {
 	if cursor.Table == "done" {
 		return cursor, nil
 	}
 	if limit <= 0 || checkpoint == nil {
 		return cursor, errors.New("invalid retention batch parameters")
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	started := time.Now()
+	conn, err := s.db.Conn(ctx)
+	timing.Queue = time.Since(started)
+	if err != nil {
+		return cursor, err
+	}
+	defer conn.Close()
+	waits := s.db.Stats().WaitCount
+	started = time.Now()
+	defer func() {
+		timing.Transaction = time.Since(started)
+		timing.Contended = s.db.Stats().WaitCount > waits
+	}()
+	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return cursor, err
 	}
