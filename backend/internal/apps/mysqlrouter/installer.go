@@ -45,6 +45,24 @@ func NewInstaller(remote Remote) Installer {
 }
 
 func (i Installer) Install(ctx context.Context, server store.Server, bundle Bundle, req RouterInstallOptions, log Logger) error {
+	return i.install(ctx, server, bundle, req, log, nil)
+}
+
+type inputRunner interface {
+	RunWithInput(context.Context, store.Server, string, []byte) (installerkit.CommandResult, error)
+}
+
+// InstallReplacement uses the existing cluster credential only on SSH stdin.
+// Never fall back to embedding it in the uploaded installation script.
+func (i Installer) InstallReplacement(ctx context.Context, server store.Server, bundle Bundle, req RouterInstallOptions, log Logger) error {
+	runner, ok := i.remote.(inputRunner)
+	if !ok {
+		return errors.New("MySQL Router replacement requires SSH stdin")
+	}
+	return i.install(ctx, server, bundle, req, log, runner)
+}
+
+func (i Installer) install(ctx context.Context, server store.Server, bundle Bundle, req RouterInstallOptions, log Logger, runner inputRunner) error {
 	if err := VerifyBundle(bundle); err != nil {
 		return err
 	}
@@ -55,6 +73,33 @@ func (i Installer) Install(ctx context.Context, server store.Server, bundle Bund
 	workDir := installerkit.WorkDir(deployDir, "mysql-router", bundle.Version, time.Now())
 	installRoot := installerkit.InstallRoot(deployDir, "mysql-router")
 	archiveRemote := workDir + "/" + filepath.Base(bundle.ArchivePath)
+
+	bindAddress := strings.TrimSpace(req.BindAddress)
+	if bindAddress == "" {
+		bindAddress = "0.0.0.0"
+	}
+	scriptReq := RouterInstallScriptRequest{
+		Version:           bundle.Version,
+		WorkDir:           workDir,
+		ArchivePath:       archiveRemote,
+		InstallRoot:       installRoot,
+		BasePort:          req.BasePort,
+		BootstrapHost:     req.BootstrapHost,
+		BootstrapPort:     req.BootstrapPort,
+		BootstrapUser:     req.BootstrapUser,
+		PasswordFromStdin: runner != nil,
+		BindAddress:       bindAddress,
+	}
+	if runner == nil {
+		scriptReq.BootstrapPassword = req.BootstrapPassword
+	}
+	script, err := installRouterScript(scriptReq)
+	if err != nil {
+		return err
+	}
+	if runner != nil && !strings.Contains(script, "\nIFS= read -r BOOTSTRAP_PASSWORD || exit 1\n") {
+		return errors.New("MySQL Router installer template does not support password input on stdin")
+	}
 
 	log.Info("prepare MySQL Router work directory: %s", workDir)
 	if _, err := i.run(ctx, server, "mkdir -p "+installerkit.ShellQuote(workDir+"/rpms"), log); err != nil {
@@ -75,25 +120,6 @@ func (i Installer) Install(ctx context.Context, server store.Server, bundle Bund
 		}
 	}
 
-	bindAddress := strings.TrimSpace(req.BindAddress)
-	if bindAddress == "" {
-		bindAddress = "0.0.0.0"
-	}
-	script, err := installRouterScript(RouterInstallScriptRequest{
-		Version:           bundle.Version,
-		WorkDir:           workDir,
-		ArchivePath:       archiveRemote,
-		InstallRoot:       installRoot,
-		BasePort:          req.BasePort,
-		BootstrapHost:     req.BootstrapHost,
-		BootstrapPort:     req.BootstrapPort,
-		BootstrapUser:     req.BootstrapUser,
-		BootstrapPassword: req.BootstrapPassword,
-		BindAddress:       bindAddress,
-	})
-	if err != nil {
-		return err
-	}
 	scriptRemote := workDir + "/install-mysql-router.sh"
 	scriptLocal, err := installerkit.WriteTempScript("aifar-mysql-router-install-*.sh", script)
 	if err != nil {
@@ -110,7 +136,16 @@ func (i Installer) Install(ctx context.Context, server store.Server, bundle Bund
 		return err
 	}
 	log.Info("install MySQL Router service")
-	if _, err := i.run(ctx, server, "sh "+installerkit.ShellQuote(scriptRemote), log); err != nil {
+	command := "sh " + installerkit.ShellQuote(scriptRemote)
+	if runner != nil {
+		// A failing bootstrap or custom template may echo the input.
+		if _, err := runner.RunWithInput(ctx, server, command, []byte(req.BootstrapPassword+"\n")); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return errors.New("mysql router remote command failed")
+		}
+	} else if _, err := i.run(ctx, server, command, log); err != nil {
 		return err
 	}
 	log.Info("MySQL Router %s installed and verified on base port %d", bundle.Version, req.BasePort)

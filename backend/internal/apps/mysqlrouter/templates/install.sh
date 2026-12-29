@@ -9,8 +9,10 @@ BASE_PORT={{.BasePort}}
 BOOTSTRAP_HOST={{shq .BootstrapHost}}
 BOOTSTRAP_PORT={{.BootstrapPort}}
 BOOTSTRAP_USER={{shq .BootstrapUser}}
-BOOTSTRAP_PASSWORD={{shq .BootstrapPassword}}
-BIND_ADDRESS={{shq .BindAddress}}
+{{if .PasswordFromStdin}}IFS= read -r BOOTSTRAP_PASSWORD || exit 1
+test -n "$BOOTSTRAP_PASSWORD" || exit 1
+{{else}}BOOTSTRAP_PASSWORD={{shq .BootstrapPassword}}
+{{end}}BIND_ADDRESS={{shq .BindAddress}}
 ROUTER_USER="aifar-router"
 SERVICE_NAME="aifar-mysql-router"
 LEGACY_SERVICE_NAME="aifar-mysql-router-$BASE_PORT"

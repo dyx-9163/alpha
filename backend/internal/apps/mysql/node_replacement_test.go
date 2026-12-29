@@ -5,6 +5,21 @@ import (
 	"testing"
 )
 
+func TestRouterReadinessAndFinalChecksVerifyBothRoutes(t *testing.T) {
+	for _, check := range []string{
+		"actual[0] !== primaryId || Number(actual[1]) !== 0",
+		"phase === 'router' || phase === 'verify'",
+		"port: Number(port) + 1",
+		"MEMBER_ID = ? AND MEMBER_STATE = 'ONLINE' AND MEMBER_ROLE = 'SECONDARY'",
+		"Number(actual[1]) !== 1 || Number(online[0]) !== 1",
+		"if (phase === 'finish' || phase === 'verify')",
+	} {
+		if !strings.Contains(mysqlReplacementShell, check) {
+			t.Errorf("missing Router verification guard %q", check)
+		}
+	}
+}
+
 func TestFinalReplacementCheckCannotReconfigureCluster(t *testing.T) {
 	for _, required := range []string{
 		"if (phase === 'finish' && !members[target])",

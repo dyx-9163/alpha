@@ -41,6 +41,7 @@ type RouterInstallScriptRequest struct {
 	BootstrapPort     int
 	BootstrapUser     string
 	BootstrapPassword string
+	PasswordFromStdin bool
 	BindAddress       string
 }
 

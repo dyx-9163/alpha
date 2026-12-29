@@ -244,7 +244,7 @@ func replacementFixture(t *testing.T) *store.Store {
 	for _, definition := range []struct {
 		app, version, topology, purpose, archive, meta string
 	}{
-		{"mysql", "8.4.4", "innodb-cluster", "admin", "mysql-test.tar", `{"clusterId":"mysql-cluster","clusterName":"cluster","port":3306}`},
+		{"mysql", "8.4.13", "innodb-cluster", "admin", "mysql-test.tar", `{"clusterId":"mysql-cluster","clusterName":"cluster","port":3306}`},
 		{"nacos", "2.4.3", "cluster", "nacos", "nacos-server-test.tar.gz", `{"clusterId":"nacos-cluster","port":8848,"dbEnabled":true,"dbHost":"10.0.0.1","dbPort":3306,"dbName":"nacos"}`},
 		{"redis", "7.2.14", "sentinel", "redis", "redis-test.tar.gz", `{"clusterId":"redis-cluster","masterName":"mymaster","sentinel":true,"sentinelQuorum":2}`},
 	} {

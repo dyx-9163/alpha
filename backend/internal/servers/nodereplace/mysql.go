@@ -2,6 +2,7 @@ package nodereplace
 
 import (
 	"context"
+	"net"
 	"strconv"
 
 	"aifar-deployment/backend/internal/apps/mysql"
@@ -10,13 +11,16 @@ import (
 
 func (work replacement) mysql(ctx context.Context, phase string, log installerkit.Logger) error {
 	p := work.plan
-	routeEndpoints := make([]string, 0, len(p.routers))
+	var routes mysql.ReplacementRoutes
 	for _, router := range p.routers {
-		routeEndpoints = append(routeEndpoints, router.text("endpoint"))
+		routes.Retained = append(routes.Retained, router.text("endpoint"))
+	}
+	if p.movingRouter != nil && phase != "check" {
+		routes.Target = net.JoinHostPort(p.target.Host, strconv.Itoa(p.movingRouter.base))
 	}
 	return mysql.NewService(work.data, work.remote).ReplaceSecondary(ctx, p.mysqlMember(p.mysql.old),
 		[2]mysql.ReplacementMember{p.mysqlMember(p.mysql.retained[0]), p.mysqlMember(p.mysql.retained[1])},
-		p.target, work.mysqlBundle, routeEndpoints, phase, log)
+		p.target, work.mysqlBundle, routes, phase, log)
 }
 
 func (work replacement) replaceMySQL(ctx context.Context, log installerkit.Logger) error {

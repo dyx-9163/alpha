@@ -68,6 +68,7 @@ type Plan struct {
 	nacos          group
 	redis          group
 	routers        []member
+	movingRouter   *routerMove
 	servers        map[string]store.Server
 }
 
@@ -82,6 +83,9 @@ func (p Plan) Instances() []store.AppInstance {
 	for _, router := range p.routers {
 		out = append(out, router.instance)
 	}
+	if p.movingRouter != nil {
+		out = append(out, p.movingRouter.instance)
+	}
 	return out
 }
 
@@ -95,6 +99,12 @@ func (p Plan) ServerIDs() []string {
 }
 
 func (p Plan) sameInventory(fresh Plan) bool {
+	if (p.movingRouter == nil) != (fresh.movingRouter == nil) {
+		return false
+	}
+	if p.movingRouter != nil && (p.movingRouter.bind != fresh.movingRouter.bind || p.movingRouter.base != fresh.movingRouter.base) {
+		return false
+	}
 	if !slices.Equal(p.ServerIDs(), fresh.ServerIDs()) {
 		return false
 	}
@@ -182,26 +192,6 @@ func (s Service) Plan(sourceID, targetID string) (Plan, error) {
 			return p, ErrScope
 		}
 	}
-	for _, instance := range instances {
-		if instance.App != "mysql-router" {
-			continue
-		}
-		if instance.ServerID == sourceID {
-			return p, ErrScope
-		}
-		router, err := parseMember(instance)
-		if err != nil {
-			return p, err
-		}
-		if router.text("clusterId") == p.mysql.old.text("clusterId") {
-			host, port, err := net.SplitHostPort(router.text("endpoint"))
-			portNumber, portErr := strconv.Atoi(port)
-			if err != nil || portErr != nil || !validHost.MatchString(strings.ToLower(host)) || portNumber < 1 || portNumber > 65535 {
-				return p, ErrScope
-			}
-			p.routers = append(p.routers, router)
-		}
-	}
 	members, err := s.data.ListAppClusterMembers(p.mysql.old.text("clusterId"))
 	if err != nil {
 		return p, err
@@ -233,6 +223,9 @@ func (s Service) Plan(sourceID, targetID string) (Plan, error) {
 		p.servers[id] = server
 	}
 	p.source, p.target = p.servers[sourceID], p.servers[targetID]
+	if err := p.planRouters(instances); err != nil {
+		return p, err
+	}
 	if p.nacos.old.meta["dbEnabled"] != true || strings.EqualFold(p.nacos.old.text("dbHost"), p.source.Host) ||
 		p.nacos.old.text("dbInstanceId") == p.mysql.old.instance.ID {
 		return p, ErrScope
@@ -273,7 +266,15 @@ func (p Plan) mysqlMember(member member) mysql.ReplacementMember {
 	return mysql.ReplacementMember{Server: p.servers[member.instance.ServerID], Instance: member.instance}
 }
 
-var StepNames = []string{"preflight", "mysql", "nacos", "redis", "record"}
+func (p Plan) MovesRouter() bool { return p.movingRouter != nil }
+
+func (p Plan) StepNames() []string {
+	steps := []string{"preflight"}
+	if p.MovesRouter() {
+		steps = append(steps, "mysql-router")
+	}
+	return append(steps, "mysql", "nacos", "redis", "record")
+}
 
 func (s Service) Run(ctx context.Context, expected Plan, lang string, log worker.Logger) error {
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Hour)
@@ -282,8 +283,8 @@ func (s Service) Run(ctx context.Context, expected Plan, lang string, log worker
 	log.StartTarget(targetID)
 	var p Plan
 	var prepared replacement
-	work := []func() error{
-		func() error {
+	work := map[string]func() error{
+		"preflight": func() error {
 			var err error
 			p, err = s.Plan(sourceID, targetID)
 			if err != nil {
@@ -305,10 +306,11 @@ func (s Service) Run(ctx context.Context, expected Plan, lang string, log worker
 			prepared, err = s.preflight(ctx, p, log)
 			return err
 		},
-		func() error { return prepared.replaceMySQL(ctx, log) },
-		func() error { return prepared.replaceNacos(ctx, log) },
-		func() error { return prepared.replaceRedis(ctx, log) },
-		func() error {
+		"mysql-router": func() error { return prepared.prepareRouter(ctx, log) },
+		"mysql":        func() error { return prepared.replaceMySQL(ctx, log) },
+		"nacos":        func() error { return prepared.replaceNacos(ctx, log) },
+		"redis":        func() error { return prepared.replaceRedis(ctx, log) },
+		"record": func() error {
 			// Nacos and Sentinel can take minutes after MySQL has moved. Recheck
 			// the target without changing membership before publishing its health.
 			if err := prepared.mysql(ctx, "verify", log); err != nil {
@@ -317,16 +319,21 @@ func (s Service) Run(ctx context.Context, expected Plan, lang string, log worker
 			if !log.TryEnterCommit() {
 				return context.Canceled
 			}
+			if router := p.movingRouter; router != nil {
+				if err := prepared.stopOld(ctx, routerUnit, router.legacyUnit()); err != nil {
+					return err
+				}
+			}
 			return prepared.record(ctx)
 		},
 	}
-	for index, step := range StepNames {
+	for index, step := range expected.StepNames() {
 		title := i18n.Text(lang, TaskType+"."+step)
 		log.StartStep(targetID, step, title, index+1)
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := work[index](); err != nil {
+		if err := work[step](); err != nil {
 			if ctx.Err() != nil {
 				log.FinishStep(targetID, step, "cancelled", "")
 				log.FinishTarget(targetID, "cancelled", "")
@@ -344,7 +351,7 @@ func (s Service) Run(ctx context.Context, expected Plan, lang string, log worker
 }
 
 func replacementError(lang string, err error) string {
-	for _, known := range []error{ErrTarget, ErrScope, ErrBundle, errTargetInUse, errDatabase, errMySQL, errNacos, errRedis, errStop, errIdentity} {
+	for _, known := range []error{ErrTarget, ErrScope, ErrBundle, errTargetInUse, errDatabase, errMySQL, errRouter, errNacos, errRedis, errStop, errIdentity} {
 		if errors.Is(err, known) {
 			return i18n.Text(lang, known.Error())
 		}
@@ -359,6 +366,7 @@ var (
 	errTargetInUse = errors.New("servers.replace.targetInUse")
 	errDatabase    = errors.New("servers.replace.nacosDatabase")
 	errMySQL       = errors.New("servers.replace.mysqlFailed")
+	errRouter      = errors.New("servers.replace.routerFailed")
 	errNacos       = errors.New("servers.replace.nacosFailed")
 	errRedis       = errors.New("servers.replace.redisFailed")
 	errStop        = errors.New("servers.replace.retireFailed")
@@ -399,15 +407,7 @@ func (s Service) preflight(ctx context.Context, p Plan, log worker.Logger) (repl
 	if err := work.checkMachines(ctx); err != nil {
 		return work, err
 	}
-	nacosPort := p.nacos.old.port("port", 8848)
-	for _, target := range []struct {
-		app, unit string
-		ports     []int
-	}{
-		{"mysql", "aifar-mysql", []int{p.mysql.old.port("port", 3306)}},
-		{"nacos", "aifar-nacos", []int{nacosPort, p.nacos.old.port("grpcPort", nacosPort+1000), p.nacos.old.port("grpcRaftPort", nacosPort+1001), p.nacos.old.port("raftPort", 7848)}},
-		{"redis", "aifar-redis", []int{p.redis.old.port("port", 6379), p.redis.old.port("sentinelPort", 26379)}},
-	} {
+	for _, target := range p.targetServices() {
 		if _, err := work.stage(ctx, target.app, target.unit, false, target.ports...); err != nil {
 			return work, err
 		}
@@ -468,6 +468,11 @@ func (work replacement) record(ctx context.Context) error {
 	p.mysql.old.meta["role"] = "secondary"
 	if err := appendRecord(p.mysql.old, p.target.ID); err != nil {
 		return err
+	}
+	if router := p.movingRouter; router != nil {
+		if err := appendRecord(p.routerRecord(), p.target.ID); err != nil {
+			return err
+		}
 	}
 	p.redis.old.meta["role"] = "replica"
 	p.redis.old.meta["masterHost"] = work.redisMaster
@@ -539,8 +544,13 @@ func (work replacement) stage(ctx context.Context, app, unit string, claim bool,
 		portChecks = append(portChecks, strconv.Itoa(port))
 	}
 	deployDir := installerkit.RemoteDeployDir(target.DeployDir)
+	var extraCheck string
+	if app == "mysql-router" {
+		extraCheck = `test "$(systemctl show -p LoadState --value ` + quote(work.plan.movingRouter.legacyUnit()) + `)" = not-found`
+	}
 	cmd := fmt.Sprintf(`set -eu
 marker=%s; pair=%s; unit=%s; dir=%s; legacy=%s
+%s
 if [ -f "$marker" ]; then
   test ! -L "$marker"
   test "$(cat "$marker")" = "$pair"
@@ -559,14 +569,14 @@ test ! -L %s
 (umask 077; set -C; printf '%%s\n' "$pair" > "$marker") || test "$(cat "$marker")" = "$pair"
 printf 'fresh'
 `, quote(marker), quote(pair), quote(unit), quote(installerkit.InstallRoot(deployDir, app)),
-		quote(path.Join(deployDir, app, work.appVersion(app))), strings.Join(portChecks, " "), strconv.FormatBool(claim), quote(workDir), quote(workDir))
+		quote(path.Join(deployDir, app, work.appVersion(app))), extraCheck, strings.Join(portChecks, " "), strconv.FormatBool(claim), quote(workDir), quote(workDir))
 	output, err := work.run(ctx, target, cmd, errTargetInUse)
 	return output == "active", err
 }
 
 func (work replacement) appVersion(app string) string {
 	switch app {
-	case "mysql":
+	case "mysql", "mysql-router":
 		return work.plan.mysql.old.instance.Version
 	case "nacos":
 		return work.plan.nacos.old.instance.Version

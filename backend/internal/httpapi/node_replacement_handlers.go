@@ -52,8 +52,9 @@ func (a *API) replaceServerNode(w http.ResponseWriter, r *http.Request) {
 	for _, serverID := range plan.ServerIDs() {
 		specs = append(specs, serverConfigOperationLockSpec(nodereplace.TaskType, serverID))
 	}
-	steps := make([]simpleTaskStep, 0, len(nodereplace.StepNames))
-	for _, step := range nodereplace.StepNames {
+	names := plan.StepNames()
+	steps := make([]simpleTaskStep, 0, len(names))
+	for _, step := range names {
 		steps = append(steps, simpleTaskStep{name: step, title: i18n.Text(lang, nodereplace.TaskType+"."+step)})
 	}
 	actor := currentUser(r).Username
@@ -61,6 +62,9 @@ func (a *API) replaceServerNode(w http.ResponseWriter, r *http.Request) {
 		func(ctx context.Context, log worker.Logger) error {
 			err := a.nodeReplacement.Run(ctx, plan, lang, log)
 			status, key := "success", "servers.replace.completed"
+			if plan.MovesRouter() {
+				key = "servers.replace.completedWithRouter"
+			}
 			if err != nil {
 				status, key = "failed", "servers.replace.failed"
 				if errors.Is(err, context.Canceled) {

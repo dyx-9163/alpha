@@ -2,12 +2,15 @@ package mysqlrouter
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"aifar-deployment/backend/internal/adapter"
+	"aifar-deployment/backend/internal/installer/installerkit"
 	"aifar-deployment/backend/internal/store"
 )
 
@@ -120,5 +123,77 @@ func TestMySQLRouterScriptsRenderTemplates(t *testing.T) {
 	}
 	if !strings.Contains(uninstall, `SERVICE_NAME="aifar-mysql-router"`) || !strings.Contains(uninstall, `LEGACY_SERVICE_NAME="aifar-mysql-router-$BASE_PORT"`) || !strings.Contains(uninstall, "BASE_PORT=6446") {
 		t.Fatalf("router uninstall script did not render service identity:\n%s", uninstall)
+	}
+}
+
+type routerReplacementRemote struct {
+	routerInstallerFakeRemote
+	command, input string
+	fail           bool
+}
+
+func (r *routerReplacementRemote) RunWithInput(_ context.Context, _ store.Server, cmd string, input []byte) (adapter.CommandResult, error) {
+	r.command, r.input = cmd, string(input)
+	if r.fail {
+		return adapter.CommandResult{Stderr: r.input}, errors.New(r.input)
+	}
+	return adapter.CommandResult{Stdout: r.input}, nil
+}
+
+type routerTestLog struct{ strings.Builder }
+
+func (l *routerTestLog) Info(format string, args ...any)  { fmt.Fprintf(l, format, args...) }
+func (l *routerTestLog) Error(format string, args ...any) { fmt.Fprintf(l, format, args...) }
+
+func TestRouterReplacementKeepsBootstrapPasswordOnStdin(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv(installerkit.TemplateDirEnv, root)
+	bundle := Bundle{Version: "8.4.13", ArchivePath: filepath.Join(root, "mysql.tar")}
+	if err := os.WriteFile(bundle.ArchivePath, []byte("mysql"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server := store.Server{Host: "10.0.0.4", DeployDir: "/aifar/apps"}
+	options := RouterInstallOptions{
+		BasePort: 7446, BootstrapHost: "10.0.0.1", BootstrapPort: 3306,
+		BootstrapUser: "root", BootstrapPassword: "test-$value\\!#42", BindAddress: server.Host,
+	}
+	for _, fail := range []bool{false, true} {
+		remote := &routerReplacementRemote{fail: fail}
+		log := &routerTestLog{}
+		err := NewInstaller(remote).InstallReplacement(context.Background(), server, bundle, options, log)
+		if (err != nil) != fail {
+			t.Fatalf("unexpected result for fail=%t", fail)
+		}
+		if remote.input != options.BootstrapPassword+"\n" || !strings.Contains(remote.command, "/install-mysql-router.sh") {
+			t.Fatal("router bootstrap did not use a single password line on SSH stdin")
+		}
+		if strings.Contains(strings.Join(remote.commands, "\n"), "install-mysql-router.sh") {
+			t.Fatal("router bootstrap also ran without stdin")
+		}
+		for _, data := range []string{remote.routerInstallScript, remote.command, strings.Join(remote.commands, "\n"), log.String(), fmt.Sprint(err)} {
+			if strings.Contains(data, options.BootstrapPassword) {
+				t.Fatal("router replacement exposed the bootstrap password")
+			}
+		}
+		for _, want := range []string{"IFS= read -r BOOTSTRAP_PASSWORD", "BASE_PORT=7446", "BIND_ADDRESS='10.0.0.4'", "label_selinux_service_tree \"$INSTALL_ROOT\""} {
+			if !strings.Contains(remote.routerInstallScript, want) {
+				t.Fatalf("missing replacement script instruction %s", want)
+			}
+		}
+	}
+
+	legacy := &routerInstallerFakeRemote{}
+	if err := NewInstaller(legacy).InstallReplacement(context.Background(), server, bundle, options, fakeLogger{}); err == nil || len(legacy.uploads) != 0 {
+		t.Fatal("remote without stdin should be rejected before upload")
+	}
+	if err := os.Mkdir(filepath.Join(root, "mysql-router"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "mysql-router", "install.sh"), []byte("BOOTSTRAP_PASSWORD={{shq .BootstrapPassword}}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	remote := &routerReplacementRemote{}
+	if err := NewInstaller(remote).InstallReplacement(context.Background(), server, bundle, options, fakeLogger{}); err == nil || len(remote.uploads) != 0 || remote.input != "" {
+		t.Fatal("legacy template should be rejected before upload or password transmission")
 	}
 }

@@ -17,9 +17,14 @@ type ReplacementMember struct {
 	Instance store.AppInstance
 }
 
+type ReplacementRoutes struct {
+	Retained []string `json:"retained"`
+	Target   string   `json:"target"`
+}
+
 // ReplaceSecondary joins and verifies the replacement before removing the old
 // secondary. The two retained members are queried and retain their identities.
-func (s Service) ReplaceSecondary(ctx context.Context, old ReplacementMember, retained [2]ReplacementMember, target store.Server, bundle Bundle, routers []string, phase string, log Logger) error {
+func (s Service) ReplaceSecondary(ctx context.Context, old ReplacementMember, retained [2]ReplacementMember, target store.Server, bundle Bundle, routers ReplacementRoutes, phase string, log Logger) error {
 	if err := s.requireNoMySQLMaintenance(old.Instance, ""); err != nil {
 		return err
 	}
@@ -106,15 +111,26 @@ cluster = dba.getCluster(clusterName);
 members = inspect();
 function verifyRouter() {
   const primaryId = session.runSql('SELECT @@GLOBAL.server_uuid').fetchOne()[0];
-  for (const endpoint of routers || []) {
+  const endpointsToCheck = (routers.retained || []).slice();
+  if (routers.target) endpointsToCheck.push(routers.target);
+  for (const endpoint of endpointsToCheck) {
     const [host, port] = endpoint.split(':');
-    const connection = classic.getSession(Object.assign({}, options[endpoints.indexOf(primary)], {
+    const route = Object.assign({}, options[endpoints.indexOf(primary)], {
       host, port: Number(port), 'connect-timeout': 5000
-    }));
+    });
+    const connection = classic.getSession(route);
     try {
       const actual = connection.runSql('SELECT @@GLOBAL.server_uuid, @@GLOBAL.super_read_only').fetchOne();
       if (actual[0] !== primaryId || Number(actual[1]) !== 0) throw new Error('Router read/write route does not reach the retained primary');
     } finally { connection.close(); }
+    if (endpoint === routers.target && (phase === 'router' || phase === 'verify')) {
+      const readOnly = classic.getSession(Object.assign({}, route, {port: Number(port) + 1}));
+      try {
+        const actual = readOnly.runSql('SELECT @@GLOBAL.server_uuid, @@GLOBAL.super_read_only').fetchOne();
+        const online = session.runSql("SELECT COUNT(*) FROM performance_schema.replication_group_members WHERE MEMBER_ID = ? AND MEMBER_STATE = 'ONLINE' AND MEMBER_ROLE = 'SECONDARY'", [actual[0]]).fetchOne();
+        if (Number(actual[1]) !== 1 || Number(online[0]) !== 1) throw new Error('Router read-only route does not reach an online secondary');
+      } finally { readOnly.close(); }
+    }
   }
 }
 verifyRouter();
@@ -129,7 +145,7 @@ if (phase === 'finish' && !members[target]) {
   cluster.addInstance(options[3], { recoveryMethod: 'clone' });
   members = inspect();
 }
-if (phase !== 'check') {
+if (phase === 'finish' || phase === 'verify') {
   if (!members[target]) throw new Error('MySQL replacement did not join');
   const gtid = session.runSql('SELECT @@GLOBAL.gtid_executed').fetchOne()[0];
   const replica = classic.getSession(options[3]);

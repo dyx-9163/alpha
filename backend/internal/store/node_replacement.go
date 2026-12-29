@@ -78,10 +78,10 @@ func (s *Store) CompleteNodeReplacement(source, target, mysqlClusterID string, r
 		return err
 	}
 	for _, record := range records {
-		// The worker just verified the target secondary. The source's last
+		// The worker just verified the target secondary and any moved Router. The source's last
 		// status may be failed because its service was intentionally stopped.
 		result, err := tx.Exec(`update app_instances set server_id=?,metadata=?,updated_at=?,
-			status=case when app='mysql' and server_id<>? then 'running' else status end
+			status=case when app in ('mysql','mysql-router') and server_id<>? then 'running' else status end
 			where id=? and server_id=?`, record.ServerID, record.Metadata, now, record.ServerID, record.InstanceID, record.ExpectedServerID)
 		if err := requireNodeReplacementRow(result, err); err != nil {
 			return err
