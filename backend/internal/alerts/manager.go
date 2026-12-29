@@ -40,7 +40,11 @@ func (m *Manager) Evaluate(ctx context.Context) error {
 		if alert.Scope != "task" {
 			active = append(active, alert.Fingerprint)
 		}
-		saved, action, err := m.store.UpsertAlert(alert)
+		save := m.store.UpsertAlert
+		if alert.Scope == "task" {
+			save = m.store.UpsertFailedTaskAlert
+		}
+		saved, action, err := save(alert)
 		if err != nil {
 			return err
 		}

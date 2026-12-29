@@ -54,6 +54,20 @@ func writeSpaceError(w http.ResponseWriter, r *http.Request, err error) {
 	writeError(w, 500, "SPACE_FAILED", i18n.Text(lang, "space.failed"), nil)
 }
 
+func (a *API) getTableUsage(w http.ResponseWriter, r *http.Request) {
+	report, err := a.space.Tables(r.Context())
+	if errors.Is(err, reclaim.ErrConflict) {
+		writeSpaceError(w, r, err)
+		return
+	}
+	if err != nil {
+		writeError(w, 500, "TABLE_USAGE_FAILED", i18n.Text(languageFromRequest(r), "space.tablesFailed"), nil)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, report)
+}
+
 func (a *API) getSpace(w http.ResponseWriter, r *http.Request) {
 	view, err := a.space.View(r.Context(), languageFromRequest(r))
 	if err != nil {

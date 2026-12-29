@@ -50,6 +50,7 @@ func (a *API) putRetention(w http.ResponseWriter, r *http.Request) {
 	// False and zero are meaningful. Do not silently disable a category when
 	// a client omits the corresponding field or sends null.
 	var req struct {
+		Extended   bool   `json:"extended"`
 		Mode       string `json:"mode"`
 		Enabled    *bool  `json:"enabled"`
 		AuditDays  *int   `json:"auditDays"`
@@ -65,7 +66,7 @@ func (a *API) putRetention(w http.ResponseWriter, r *http.Request) {
 		writeRetentionError(w, r, maintenance.ErrRetentionPolicy)
 		return
 	}
-	p := maintenance.RetentionPolicy{Mode: req.Mode, Enabled: *req.Enabled, Time: req.Time, AuditDays: *req.AuditDays, TaskDays: *req.TaskDays, BatchSize: req.BatchSize, IntervalMS: *req.IntervalMS, MaxMinutes: req.MaxMinutes}
+	p := maintenance.RetentionPolicy{Extended: req.Extended, Mode: req.Mode, Enabled: *req.Enabled, Time: req.Time, AuditDays: *req.AuditDays, TaskDays: *req.TaskDays, BatchSize: req.BatchSize, IntervalMS: *req.IntervalMS, MaxMinutes: req.MaxMinutes}
 	if err := a.retention.SavePolicy(p); err != nil {
 		writeRetentionError(w, r, err)
 		return
@@ -74,7 +75,7 @@ func (a *API) putRetention(w http.ResponseWriter, r *http.Request) {
 	if mode == "" {
 		mode = "conservative"
 	}
-	a.audit(r, "maintenance.retention.policy", "control-plane", "success", i18n.Text(languageFromRequest(r), "retention.policy", p.Enabled, p.Time, p.AuditDays, p.TaskDays, p.BatchSize, p.IntervalMS, p.MaxMinutes, mode))
+	a.audit(r, "maintenance.retention.policy", "control-plane", "success", i18n.Text(languageFromRequest(r), "retention.policy", p.Enabled, p.Time, p.AuditDays, p.TaskDays, p.BatchSize, p.IntervalMS, p.MaxMinutes, mode, p.Extended))
 	a.getRetention(w, r)
 }
 

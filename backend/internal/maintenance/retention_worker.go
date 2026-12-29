@@ -31,8 +31,10 @@ func (s RetentionState) step() int {
 		return 3
 	case "alert_events":
 		return 4
-	case "done":
+	case "alerts", "operation_locks", "aifar_orchestration_locks", "diagnostic_exports", "app_backups":
 		return 5
+	case "done":
+		return 6
 	default:
 		if s.AuditCutoff.IsZero() {
 			return 2

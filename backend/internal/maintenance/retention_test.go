@@ -57,6 +57,47 @@ func awaitWorker(t *testing.T, c *RetentionController, id, want string) Retentio
 	}
 }
 
+func TestScheduledCleanupIncludesMetadata(t *testing.T) {
+	c, p := retentionFixture(t)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	lock, err := c.db.AcquireOperationLock(store.OperationLock{Scope: "test", ResourceID: "resource", Operation: "test"})
+	check(err)
+	_, err = c.db.ReleaseOperationLock(lock.ID)
+	check(err)
+	_, err = c.db.AcquireAIFAROrchestrationLock(store.AIFAROrchestrationLock{InstanceID: "test", Operation: "scale"})
+	check(err)
+	_, err = c.db.ReleaseAIFAROrchestrationLock("test", "scale", "")
+	check(err)
+	a, _, err := c.db.UpsertAlert(store.Alert{Scope: "server", Fingerprint: "test", Title: "test"})
+	check(err)
+	_, err = c.db.ResolveAlert(a.ID, "test", "")
+	check(err)
+	now := time.Now().UTC()
+	_, err = c.db.SaveDiagnosticExport(store.DiagnosticExport{InstanceID: "test", ServerID: "test", Status: "deleted", CleanupStatus: "complete", SinceAt: now.Add(-time.Hour), UntilAt: now, ExpiresAt: now, DeletedAt: now})
+	check(err)
+	_, err = c.db.SaveAppBackup(store.AppBackup{App: "mysql", BackupType: "logical", Status: "deleted", CompletedAt: now})
+	check(err)
+	at := now.AddDate(0, 0, 120)
+	c.now = func() time.Time { return at }
+	p.Enabled, p.Extended, p.Time = true, true, at.Format("15:04")
+	check(c.SavePolicy(p))
+	check(c.tick())
+	final := awaitWorker(t, c, retentionView(t, c).State.TaskID, "success")
+	if final.Trigger != "scheduled" || final.Status != "success" {
+		t.Fatalf("scheduler failed: %+v", final)
+	}
+	for _, table := range []string{"operation_locks", "aifar_orchestration_locks", "alerts", "diagnostic_exports", "app_backups"} {
+		if final.Deleted[table] != 1 {
+			t.Errorf("%s: %+v", table, final.Deleted)
+		}
+	}
+}
+
 func TestRetentionScheduledWindowResumesNextDayOnce(t *testing.T) {
 	c, p := retentionFixture(t)
 	at := time.Date(2025, 1, 1, 2, 0, 0, 0, time.FixedZone("operator", 8*3600))
@@ -86,7 +127,7 @@ func TestRetentionScheduledWindowResumesNextDayOnce(t *testing.T) {
 	seconds.Store(0)
 	tick()
 	first := awaitWorker(t, c, retentionView(t, c).State.TaskID, "cancelled")
-	if first.Status != "paused" || first.Trigger != "scheduled" || first.Reason != "window" || first.Scanned == 0 || !first.TaskCutoff.Equal(at.AddDate(0, 0, -90)) {
+	if !first.ExtendedAt.Equal(at) || first.Status != "paused" || first.Trigger != "scheduled" || first.Reason != "window" || first.Scanned == 0 || !first.TaskCutoff.Equal(at.AddDate(0, 0, -90)) {
 		t.Fatalf("window checkpoint: %+v", first)
 	}
 	// Do not automatically delete rows the new policy would retain.
@@ -130,6 +171,8 @@ func TestRetentionScheduledWindowResumesNextDayOnce(t *testing.T) {
 
 func TestRetentionInterruptedRunRequiresExplicitResume(t *testing.T) {
 	c, p := retentionFixture(t)
+	// An interrupted pre-upgrade policy has no extended scope.
+	p.Extended = false
 	p.Enabled = true
 	if err := c.SavePolicy(p); err != nil {
 		t.Fatal(err)

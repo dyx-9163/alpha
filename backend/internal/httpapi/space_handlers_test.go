@@ -33,7 +33,11 @@ type spaceHTTPRecord struct {
 }
 
 type spaceHTTPResponse struct {
-	Report *struct {
+	Tables        []store.TableUsage `json:"tables"`
+	At            time.Time          `json:"at"`
+	PreviousAt    time.Time          `json:"previousAt"`
+	PreviousBytes map[string]int64   `json:"previousBytes"`
+	Report        *struct {
 		FileBytes       int64     `json:"fileBytes"`
 		FreeBytes       int64     `json:"freeBytes"`
 		ReusableBytes   int64     `json:"reusableBytes"`
@@ -77,8 +81,21 @@ func TestSpaceHTTPRequiresSettingsManage(t *testing.T) {
 		token := issueTestToken(t, db, secret, role, role)
 		spaceHTTP(t, api, token, http.MethodGet, "", "", http.StatusForbidden)
 		spaceHTTP(t, api, token, http.MethodGet, "/progress", "", http.StatusForbidden)
+		spaceHTTP(t, api, token, http.MethodGet, "/tables", "", http.StatusForbidden)
 		spaceHTTP(t, api, token, http.MethodPost, "/run", spaceRunBody, http.StatusForbidden)
 		spaceHTTP(t, api, token, http.MethodPost, "/release", `{"confirm":true,"id":"other"}`, http.StatusForbidden)
+	}
+}
+
+func TestSpaceTableUsageHTTP(t *testing.T) {
+	api, db, secret := newAuthzTestAPI(t)
+	token := issueTestToken(t, db, secret, "admin", "admin")
+	get := func() spaceHTTPResponse {
+		return spaceHTTP(t, api, token, http.MethodGet, "/tables", "", http.StatusOK)
+	}
+	first, second := get(), get()
+	if len(first.Tables) < 38 || first.At.IsZero() || !first.PreviousAt.IsZero() || !first.At.Equal(second.PreviousAt) || second.PreviousBytes[first.Tables[0].Name] != first.Tables[0].Bytes {
+		t.Fatal("missing table ranking or baseline")
 	}
 }
 

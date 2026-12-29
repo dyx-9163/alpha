@@ -38,7 +38,17 @@ type SpaceView struct {
 	History   []reclaim.Operation `json:"history"`
 }
 
+type TableReport struct {
+	At            time.Time          `json:"at"`
+	Tables        []store.TableUsage `json:"tables"`
+	PreviousAt    time.Time          `json:"previousAt,omitzero"`
+	PreviousBytes map[string]int64   `json:"previousBytes,omitempty"`
+}
+
 type SpaceController struct {
+	analysis      sync.Mutex
+	lastAt        time.Time
+	lastBytes     map[string]int64
 	retention     *RetentionController
 	path, backups string
 	mu            sync.Mutex
@@ -89,6 +99,43 @@ func (c *SpaceController) progress(op reclaim.Operation) {
 	c.mu.Lock()
 	c.op = op
 	c.mu.Unlock()
+}
+
+// Analyze only on explicit request. Participate in the maintenance gate
+// across all read slices so a file swap cannot split a sample.
+func (c *SpaceController) Tables(ctx context.Context) (TableReport, error) {
+	var report TableReport
+	if !c.analysis.TryLock() {
+		return report, reclaim.ErrConflict
+	}
+	defer c.analysis.Unlock()
+	if !c.Admit(true) {
+		return report, reclaim.ErrConflict
+	}
+	defer c.Done()
+	p, err := c.retention.Policy()
+	if err != nil {
+		return report, err
+	}
+	now := c.retention.now()
+	plan := NewService(c.retention.db, RetentionConfig{AuditRetentionDays: p.AuditDays, TaskRetentionDays: p.TaskDays}).Plan(now)
+	var extendedAt time.Time
+	if p.Extended {
+		extendedAt = now
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	tables, err := c.retention.db.TableUsage(ctx, plan.AuditCutoff, plan.TaskCutoff, extendedAt)
+	if err != nil {
+		return report, err
+	}
+	report = TableReport{At: now, Tables: tables, PreviousAt: c.lastAt, PreviousBytes: c.lastBytes}
+	c.lastAt = now
+	c.lastBytes = make(map[string]int64, len(tables))
+	for _, table := range tables {
+		c.lastBytes[table.Name] = table.Bytes
+	}
+	return report, nil
 }
 
 func (c *SpaceController) available() (uint64, error) { return diskAvailable(filepath.Dir(c.path)) }

@@ -65,6 +65,19 @@ describe('log maintenance', () => {
     wrapper.unmount()
   })
 
+  it('opts existing schedules into metadata cleanup explicitly', async () => {
+    vi.mocked(apiPut).mockResolvedValueOnce({ ...idle, policy: { ...policy, extended: true } })
+    const wrapper = panel()
+    await flushPromises()
+    wrapper.findAllComponents({ name: 'ElSwitch' })[1].vm.$emit('update:modelValue', true)
+    await flushPromises()
+    await wrapper.findAll('button').find(b => b.text() === '保存')!.trigger('click')
+    await flushPromises()
+    expect(apiPut).toHaveBeenCalledWith('/maintenance/retention', { ...policy, extended: true })
+    expect(wrapper.text()).toContain('不删除文件')
+    wrapper.unmount()
+  })
+
   it('confirms both manual cleanup scopes and keeps a cancelled run out of the task queue', async () => {
     vi.mocked(confirmAction).mockRejectedValueOnce('cancel')
     const wrapper = panel()

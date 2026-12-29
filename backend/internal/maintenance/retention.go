@@ -27,6 +27,7 @@ var (
 )
 
 type RetentionPolicy struct {
+	Extended   bool   `json:"extended,omitempty"`
 	Mode       string `json:"mode,omitempty"`
 	Enabled    bool   `json:"enabled"`
 	Time       string `json:"time"`
@@ -81,7 +82,7 @@ func (s RetentionState) canSchedule() bool {
 func (s RetentionState) policyHold(p RetentionPolicy) bool {
 	protected := func(old, next int) bool { return old > 0 && (next == 0 || next > old) }
 	return s.Status == "paused" && s.Reason == "window" && s.Trigger == "scheduled" &&
-		(protected(s.RunPolicy.AuditDays, p.AuditDays) || protected(s.RunPolicy.TaskDays, p.TaskDays))
+		(protected(s.RunPolicy.AuditDays, p.AuditDays) || protected(s.RunPolicy.TaskDays, p.TaskDays) || (s.RunPolicy.Extended && !p.Extended))
 }
 
 func (s RetentionState) validRun() bool {
@@ -90,6 +91,10 @@ func (s RetentionState) validRun() bool {
 			return cutoff.IsZero()
 		}
 		return !cutoff.IsZero() && cutoff.Before(s.StartedAt)
+	}
+	expectedExtended := s.RunPolicy.Extended && s.RunPolicy.TaskDays > 0
+	if expectedExtended && !s.StartedAt.Equal(s.ExtendedAt) || !expectedExtended && !s.ExtendedAt.IsZero() {
+		return false
 	}
 	return s.RunPolicy.valid() && !s.StartedAt.IsZero() && s.Table != "done" &&
 		validCutoff(s.RunPolicy.AuditDays, s.AuditCutoff) && validCutoff(s.RunPolicy.TaskDays, s.TaskCutoff)
@@ -133,7 +138,7 @@ func (c *RetentionController) Policy() (RetentionPolicy, error) {
 	}
 	if raw == "" {
 		cfg := c.defaults()
-		return RetentionPolicy{Mode: "smart", Time: "02:00", AuditDays: cfg.AuditRetentionDays, TaskDays: cfg.TaskRetentionDays, BatchSize: 500, IntervalMS: 5, MaxMinutes: 30}, nil
+		return RetentionPolicy{Extended: true, Mode: "smart", Time: "02:00", AuditDays: cfg.AuditRetentionDays, TaskDays: cfg.TaskRetentionDays, BatchSize: 500, IntervalMS: 5, MaxMinutes: 30}, nil
 	}
 	var p RetentionPolicy
 	if json.Unmarshal([]byte(raw), &p) != nil || !p.valid() {
@@ -338,6 +343,9 @@ func (c *RetentionController) start(actor, lang string, resume, scheduled bool) 
 		}
 		plan := NewService(c.db, RetentionConfig{AuditRetentionDays: p.AuditDays, TaskRetentionDays: p.TaskDays}).Plan(now)
 		s = RetentionState{RunPolicy: p, StartedAt: now, AuditCutoff: plan.AuditCutoff, TaskCutoff: plan.TaskCutoff, LastScheduledDay: s.LastScheduledDay, RetentionCursor: store.RetentionCursor{Deleted: map[string]int64{}}}
+		if p.Extended && p.TaskDays > 0 {
+			s.ExtendedAt = now
+		}
 	}
 	if !s.validRun() {
 		return task, ErrRetentionPolicy
@@ -353,6 +361,9 @@ func (c *RetentionController) start(actor, lang string, resume, scheduled bool) 
 	}
 	s.TaskID = task.ID
 	steps := cleanupSteps(lang)
+	if !s.ExtendedAt.IsZero() {
+		steps = append(steps, taskplan.Step{Target: target, Name: "cleanup-metadata", Title: i18n.Text(lang, "retention.metadata"), Order: 5})
+	}
 	if err = taskplan.StorePlan(c.db, task.ID, steps); err == nil {
 		err = c.save(s)
 	}

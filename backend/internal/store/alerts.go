@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"strings"
@@ -12,6 +13,15 @@ import (
 const maxAlertEvidenceBytes = 2048
 
 func (s *Store) UpsertAlert(alert Alert) (Alert, string, error) {
+	return s.upsertAlert(alert, false)
+}
+
+// The task list is a snapshot. Ignore deleted tasks and respect manual resolution.
+func (s *Store) UpsertFailedTaskAlert(alert Alert) (Alert, string, error) {
+	return s.upsertAlert(alert, true)
+}
+
+func (s *Store) upsertAlert(alert Alert, requireFailedTask bool) (Alert, string, error) {
 	alert = normalizeAlert(alert)
 	if alert.Fingerprint == "" {
 		return Alert{}, "", sql.ErrNoRows
@@ -29,10 +39,15 @@ func (s *Store) UpsertAlert(alert Alert) (Alert, string, error) {
 	alert.UpdatedAt = now
 	current, err := s.GetAlertByFingerprint(alert.Fingerprint)
 	if IsNotFound(err) {
-		if _, err := s.db.Exec(`insert into alerts(id,fingerprint,severity,scope,resource_id,server_id,app,instance_id,status,title,message,evidence_json,required_permission,first_seen_at,last_seen_at,resolved_at,muted_until,acknowledged_by,acknowledged_at,updated_at)
-			values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		result, err := s.db.Exec(`insert into alerts(id,fingerprint,severity,scope,resource_id,server_id,app,instance_id,status,title,message,evidence_json,required_permission,first_seen_at,last_seen_at,resolved_at,muted_until,acknowledged_by,acknowledged_at,updated_at)
+			select ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
+            where not ? or exists(select 1 from tasks where id=? and status='failed')`,
 			alert.ID, alert.Fingerprint, alert.Severity, alert.Scope, alert.ResourceID, alert.ServerID, alert.App, alert.InstanceID, alert.Status, alert.Title, alert.Message, alert.EvidenceJSON, alert.RequiredPermission,
-			alert.FirstSeenAt, alert.LastSeenAt, nullableTime(alert.ResolvedAt), nullableTime(alert.MutedUntil), alert.AcknowledgedBy, nullableTime(alert.AcknowledgedAt), alert.UpdatedAt); err != nil {
+			alert.FirstSeenAt, alert.LastSeenAt, nullableTime(alert.ResolvedAt), nullableTime(alert.MutedUntil), alert.AcknowledgedBy, nullableTime(alert.AcknowledgedAt), alert.UpdatedAt, requireFailedTask, alert.ResourceID)
+		if err != nil {
+			return Alert{}, "", err
+		}
+		if n, err := result.RowsAffected(); err != nil || n == 0 {
 			return Alert{}, "", err
 		}
 		_, _ = s.AddAlertEvent(AlertEvent{AlertID: alert.ID, Fingerprint: alert.Fingerprint, Event: "created", Actor: "system", Message: alert.Message})
@@ -42,6 +57,9 @@ func (s *Store) UpsertAlert(alert Alert) (Alert, string, error) {
 		return Alert{}, "", err
 	}
 
+	if requireFailedTask {
+		return current, "", nil
+	}
 	action := ""
 	visibleChanged := current.Status != "open" ||
 		current.Severity != alert.Severity ||
@@ -180,6 +198,38 @@ func (s *Store) ResolveAlert(id, actor, message string) (Alert, error) {
 		_, _ = s.AddAlertEvent(AlertEvent{AlertID: alert.ID, Fingerprint: alert.Fingerprint, Event: "resolved", Actor: actor, Message: message})
 	}
 	return alert, err
+}
+
+// The predicate is an indexed fingerprint lookup or a bounded rowid range.
+// Resolve and append the event in the same transaction as the task/checkpoint.
+// Unary + keeps SQLite from scanning the status index for every task batch.
+func resolveTaskAlerts(ctx context.Context, tx *sql.Tx, predicate string, args ...any) error {
+	now := time.Now()
+	rows, err := tx.QueryContext(ctx, `update alerts set status='resolved',resolved_at=?,updated_at=?
+        where +status='open' and +scope='task' and resource_id<>'' and fingerprint='task:'||resource_id||':failed'
+        and `+predicate+` returning id,fingerprint`, append([]any{now, now}, args...)...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var resolved [][2]string
+	for rows.Next() {
+		var v [2]string
+		if err := rows.Scan(&v[0], &v[1]); err != nil {
+			return err
+		}
+		resolved = append(resolved, v)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, v := range resolved {
+		if _, err := tx.ExecContext(ctx, `insert into alert_events(alert_id,fingerprint,event,actor,created_at)
+            values(?,?,'resolved','system',?)`, v[0], v[1], now); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) ResolveMissingSystemAlerts(activeFingerprints []string) ([]Alert, error) {

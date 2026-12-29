@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
@@ -1001,6 +1002,9 @@ func (s *Store) DeleteTasks(ids []string) (int, error) {
 			return 0, err
 		}
 		if _, err := tx.Exec(`delete from task_targets where task_id=?`, id); err != nil {
+			return 0, err
+		}
+		if err := resolveTaskAlerts(context.Background(), tx, "fingerprint=?", "task:"+id+":failed"); err != nil {
 			return 0, err
 		}
 		res, err := tx.Exec(`delete from tasks where id=?`, id)

@@ -56,6 +56,7 @@
                 @recheck-space="spacePanel?.refresh()"
               />
             </div>
+            <SQLiteTableUsage v-if="canManageSettings && !spaceMaintenance" :active="activeTab === 'retention'" />
             <SQLiteSpacePanel
               ref="spacePanel"
               :active="activeTab === 'retention'"
@@ -118,6 +119,7 @@ import ControlPlaneHealthPanel from '../components/ControlPlaneHealthPanel.vue'
 import DataMaintenancePanel from '../components/DataMaintenancePanel.vue'
 import KeyValueGrid from '../components/KeyValueGrid.vue'
 import LogMaintenancePanel from '../components/LogMaintenancePanel.vue'
+import SQLiteTableUsage from '../components/SQLiteTableUsage.vue'
 import SQLiteSpacePanel from '../components/SQLiteSpacePanel.vue'
 import UserManagementPanel from '../components/UserManagementPanel.vue'
 import { usePermissions } from '../composables/usePermissions'

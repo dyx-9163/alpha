@@ -97,7 +97,7 @@ func TestRetentionHTTPAdminPolicy(t *testing.T) {
 		return retentionHTTP(t, api, token, http.MethodGet, retentionURL, "", http.StatusOK)
 	}
 	initial := get()
-	defaults := map[string]any{"enabled": false, "time": "02:00", "auditDays": 180.0, "taskDays": 90.0, "mode": "smart", "batchSize": 500.0, "intervalMs": 5.0, "maxMinutes": 30.0}
+	defaults := map[string]any{"extended": true, "enabled": false, "time": "02:00", "auditDays": 180.0, "taskDays": 90.0, "mode": "smart", "batchSize": 500.0, "intervalMs": 5.0, "maxMinutes": 30.0}
 	if !reflect.DeepEqual(initial.Policy, defaults) || initial.State.Status != "idle" || !initial.NextRunAt.IsZero() {
 		t.Fatalf("unexpected defaults: %+v", initial)
 	}

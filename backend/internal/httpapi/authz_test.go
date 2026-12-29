@@ -628,7 +628,7 @@ func TestRetentionCleanupStartsTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantSteps := []string{"cleanup-audit", "cleanup-tasks", "cleanup-status-history", "cleanup-alert-events"}
+	wantSteps := []string{"cleanup-audit", "cleanup-tasks", "cleanup-status-history", "cleanup-alert-events", "cleanup-metadata"}
 	if len(steps) != len(wantSteps) {
 		t.Fatalf("cleanup has %d steps, want %d", len(steps), len(wantSteps))
 	}

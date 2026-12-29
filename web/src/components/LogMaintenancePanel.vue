@@ -28,11 +28,15 @@
           <el-form-item v-for="field in fields" :key="field.key" :label="t('retention.' + field.key)">
             <el-input-number v-model="draft[field.key]" :min="field.min" :max="field.max" :step="1" step-strictly controls-position="right" />
           </el-form-item>
+          <el-form-item :label="t('retention.extended')">
+            <el-switch v-model="draft.extended" :disabled="!draft.taskDays" />
+          </el-form-item>
         </el-form>
         <p v-if="validationError" class="error" role="alert">{{ validationError }}</p>
         <p v-else-if="dirty" class="notice">{{ t('retention.unsaved') }}</p>
         <p>{{ t('retention.tip.' + (draft.mode || 'conservative')) }}</p>
         <p>{{ t('retention.scope') }}</p>
+        <p>{{ t('retention.extendedScope') }}</p>
         <p>{{ t('retention.windowNote') }}</p>
         <p v-if="inProgress" class="notice">{{ t('retention.nextPolicy') }}</p>
         <p>{{ t('retention.serverTime') }} {{ timestamp(report.serverTime) }} · {{ t('retention.nextRun') }} {{ timestamp(report.nextRunAt) }}</p>
@@ -75,7 +79,7 @@
           </template>
           <h3>{{ t('retention.deleted', { count: totalDeleted }) }}</h3>
           <dl class="counts">
-            <div v-for="table in tables" :key="table"><dt>{{ tableLabel(table) }}</dt><dd>{{ state.deleted?.[table] ?? 0 }}</dd></div>
+            <div v-for="table in runTables" :key="table"><dt>{{ tableLabel(table) }}</dt><dd>{{ state.deleted?.[table] ?? 0 }}</dd></div>
           </dl>
         </template>
       </section>
@@ -95,6 +99,7 @@ const modes = ['conservative', 'smart', 'fast'] as const
 type Mode = typeof modes[number]
 type Policy = {
   mode?: Mode
+  extended?: boolean
   enabled: boolean
   time: string
   auditDays: number
@@ -143,7 +148,9 @@ const fields = computed(() => [
   { key: 'intervalMs', min: draft.value?.mode === 'fast' ? 0 : 5, max: 5000 },
   { key: 'maxMinutes', min: 1, max: 720 }
 ] as const)
-const tables = ['audit_logs', 'tasks', 'task_logs', 'task_steps', 'task_targets', 'status_snapshot_history', 'alert_events']
+const baseTables = ['audit_logs', 'tasks', 'task_logs', 'task_steps', 'task_targets', 'status_snapshot_history', 'alert_events']
+const tables = [...baseTables, 'alerts', 'operation_locks', 'aifar_orchestration_locks', 'diagnostic_exports', 'app_backups']
+const runTables = computed(() => state.value?.runPolicy?.extended && state.value.runPolicy.taskDays ? tables : baseTables)
 const report = ref<Retention>()
 const draft = ref<Policy>()
 const state = computed(() => report.value?.state)
@@ -266,6 +273,8 @@ function confirmMessage(action: Action, policy: Policy) {
   return [
     action === 'save' ? t('retention.confirmSchedule', { time: policy.time }) : '',
     scope,
+    (cutoff ? state.value?.runPolicy : policy)?.extended && (cutoff ? state.value?.runPolicy?.taskDays : policy.taskDays)
+      ? t('retention.extendedScope') : '',
     action === 'save' && inProgress.value ? t('retention.nextPolicy') : '',
     t('retention.space')
   ].filter(Boolean).join(' ')
