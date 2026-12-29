@@ -97,6 +97,7 @@ type RetentionController struct {
 	tasks     *worker.Manager
 	defaults  func() RetentionConfig
 	backupID  string
+	spaceBusy bool
 	freeSpace func() (uint64, error)
 	now       func() time.Time
 }
@@ -251,6 +252,9 @@ func (c *RetentionController) Discard() error {
 func (c *RetentionController) CreateBackupTask(task store.Task) (store.Task, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.spaceBusy {
+		return task, ErrRetentionBusy
+	}
 	s, err := c.state()
 	if err != nil {
 		return task, err
@@ -277,6 +281,9 @@ func (c *RetentionController) Start(actor, lang string, resume bool) (store.Task
 
 func (c *RetentionController) start(actor, lang string, resume, scheduled bool) (store.Task, error) {
 	var task store.Task
+	if c.spaceBusy {
+		return task, ErrRetentionBusy
+	}
 	now := c.now()
 	p, err := c.Policy()
 	if err != nil {

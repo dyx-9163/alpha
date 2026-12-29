@@ -22,7 +22,9 @@ import (
 )
 
 type Store struct {
+	collection        sync.RWMutex
 	db                *sql.DB
+	connector         *storeConnector
 	secretKey         []byte
 	previousSecretKey []byte
 	secretKeyMu       sync.RWMutex
@@ -43,13 +45,14 @@ func OpenWithSecrets(path, currentSecret, previousSecret string) (*Store, error)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", path)
+	db, connector, err := openWritablePool(path)
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
 	s := &Store{
 		db:                db,
+		connector:         connector,
 		secretKey:         deriveSecretKey(currentSecret),
 		previousSecretKey: deriveOptionalSecretKey(previousSecret),
 	}
@@ -131,6 +134,10 @@ func sqliteString(value string) string {
 }
 
 func sqliteReadOnlyDSN(path string) (string, error) {
+	return sqliteFileDSN(path, "ro")
+}
+
+func sqliteFileDSN(path, mode string) (string, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return "", err
@@ -141,7 +148,7 @@ func sqliteReadOnlyDSN(path string) (string, error) {
 	}
 	uri := url.URL{Scheme: "file", Path: slashPath}
 	query := uri.Query()
-	query.Set("mode", "ro")
+	query.Set("mode", mode)
 	uri.RawQuery = query.Encode()
 	return uri.String(), nil
 }

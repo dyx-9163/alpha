@@ -2,9 +2,16 @@ package maintenance
 
 import (
 	"path/filepath"
+	"strings"
 
 	"golang.org/x/sys/windows"
 )
+
+func sameVolume(a, b string) bool {
+	x, e1 := filepath.Abs(a)
+	y, e2 := filepath.Abs(b)
+	return e1 != nil || e2 != nil || strings.EqualFold(filepath.VolumeName(x), filepath.VolumeName(y))
+}
 
 func diskAvailable(dir string) (uint64, error) {
 	path, err := filepath.Abs(dir)

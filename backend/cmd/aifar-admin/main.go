@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"aifar-deployment/backend/internal/config"
+	"aifar-deployment/backend/internal/reclaim"
 	"aifar-deployment/backend/internal/store"
 )
 
@@ -16,6 +17,15 @@ func main() {
 		cmd = os.Args[1]
 	}
 
+	lock, err := store.AcquirePanelProcessLock(cfg.DatabasePath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer lock.Close()
+	cfg.DatabasePath = lock.DatabasePath()
+	if err := reclaim.Recover(cfg.DatabasePath); err != nil {
+		log.Fatal(err)
+	}
 	db, err := store.OpenWithSecret(cfg.DatabasePath, cfg.CredentialSecret)
 	if err != nil {
 		log.Fatalf("open database: %v", err)

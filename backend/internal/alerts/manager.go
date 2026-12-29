@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"aifar-deployment/backend/internal/i18n"
 	"aifar-deployment/backend/internal/rbac"
 	"aifar-deployment/backend/internal/realtime"
 	"aifar-deployment/backend/internal/store"
@@ -51,6 +52,17 @@ func (m *Manager) Evaluate(ctx context.Context) error {
 			m.publish(eventType, saved)
 		}
 		return nil
+	}
+	if usage, err := m.store.SQLiteUsage(ctx); err != nil {
+		return err
+	} else if usage.Recommended() {
+		if err := upsert(store.Alert{
+			Fingerprint: "panel:sqlite:space", Scope: "panel", Severity: "warning",
+			Title: i18n.Text("zh", "space.alertTitle"), Message: i18n.Text("zh", "space.alertMessage"),
+			RequiredPermission: string(rbac.SettingsManage),
+		}); err != nil {
+			return err
+		}
 	}
 	if err := m.evaluateCollectorRuns(upsert); err != nil {
 		return err

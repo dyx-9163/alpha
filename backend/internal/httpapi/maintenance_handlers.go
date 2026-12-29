@@ -12,6 +12,7 @@ import (
 
 	"aifar-deployment/backend/internal/i18n"
 	"aifar-deployment/backend/internal/maintenance"
+	"aifar-deployment/backend/internal/reclaim"
 	"aifar-deployment/backend/internal/store"
 	"aifar-deployment/backend/internal/worker"
 
@@ -143,6 +144,17 @@ func (a *API) deleteDatabaseBackups(w http.ResponseWriter, r *http.Request) {
 	if len(names) == 0 {
 		writeError(w, http.StatusBadRequest, "NAMES_REQUIRED", i18n.Text(lang, "api.databaseBackupNamesRequired"), nil)
 		return
+	}
+	record, err := reclaim.Read(a.cfg.DatabasePath)
+	if err != nil {
+		writeSpaceError(w, r, err)
+		return
+	}
+	for _, name := range names {
+		if record.Protects(name) {
+			writeError(w, http.StatusConflict, "SPACE_BACKUP_RETAINED", i18n.Text(lang, "space.retained"), nil)
+			return
+		}
 	}
 	deleted, deletedNames, err := a.maintenanceService().DeleteDatabaseBackups(a.cfg.DatabaseBackupDir, names)
 	if err != nil && isInvalidBackupNameError(err) {

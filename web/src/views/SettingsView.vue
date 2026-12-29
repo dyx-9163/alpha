@@ -10,7 +10,7 @@
 
     <div class="workspace-card settings-card">
       <el-tabs v-model="activeTab" class="settings-tabs">
-        <el-tab-pane :label="t('settings.generalSettings')" name="general">
+        <el-tab-pane :label="t('settings.generalSettings')" name="general" :disabled="spaceMaintenance">
           <div class="settings-tab-pane">
             <div class="settings-block">
               <label>{{ t('settings.language') }}</label>
@@ -34,7 +34,7 @@
           </div>
         </el-tab-pane>
 
-        <el-tab-pane :label="t('settings.dataMaintenance')" name="maintenance">
+        <el-tab-pane :label="t('settings.dataMaintenance')" name="maintenance" :disabled="spaceMaintenance">
           <div class="settings-tab-pane">
             <DataMaintenancePanel
               ref="maintenancePanel"
@@ -46,15 +46,26 @@
         </el-tab-pane>
 
         <el-tab-pane :label="t('settings.logMaintenance')" name="retention" lazy>
-          <LogMaintenancePanel
-            ref="retentionPanel"
-            :active="activeTab === 'retention'"
-            :can-manage="canManageSettings"
-            :disabled-reason="deniedText"
-          />
+          <div class="settings-tab-pane">
+            <div v-show="!spaceMaintenance">
+              <LogMaintenancePanel
+                ref="retentionPanel"
+                :active="activeTab === 'retention' && !spaceMaintenance"
+                :can-manage="canManageSettings"
+                :disabled-reason="deniedText"
+                @recheck-space="spacePanel?.refresh()"
+              />
+            </div>
+            <SQLiteSpacePanel
+              ref="spacePanel"
+              :active="activeTab === 'retention'"
+              :can-manage="canManageSettings"
+              @maintenance="spaceMaintenance = $event"
+            />
+          </div>
         </el-tab-pane>
 
-        <el-tab-pane :label="t('settings.userManagement')" name="users">
+        <el-tab-pane :label="t('settings.userManagement')" name="users" :disabled="spaceMaintenance">
           <div class="settings-tab-pane">
             <UserManagementPanel
               ref="userPanel"
@@ -64,7 +75,7 @@
           </div>
         </el-tab-pane>
 
-        <el-tab-pane :label="t('settings.statusOverview')" name="status">
+        <el-tab-pane :label="t('settings.statusOverview')" name="status" :disabled="spaceMaintenance">
           <div class="settings-tab-pane">
             <el-alert
               :title="t('settings.realModeTitle')"
@@ -100,13 +111,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { apiGet, apiPut } from '../api/client'
+import { apiGet, apiPut, type ApiError } from '../api/client'
 import ControlPlaneHealthPanel from '../components/ControlPlaneHealthPanel.vue'
 import DataMaintenancePanel from '../components/DataMaintenancePanel.vue'
 import KeyValueGrid from '../components/KeyValueGrid.vue'
 import LogMaintenancePanel from '../components/LogMaintenancePanel.vue'
+import SQLiteSpacePanel from '../components/SQLiteSpacePanel.vue'
 import UserManagementPanel from '../components/UserManagementPanel.vue'
 import { usePermissions } from '../composables/usePermissions'
 import { useI18n } from '../i18n'
@@ -123,6 +135,8 @@ const activeTab = ref('general')
 const now = ref('')
 const maintenancePanel = ref<RefreshablePanel | null>(null)
 const retentionPanel = ref<RefreshablePanel | null>(null)
+const spacePanel = ref<RefreshablePanel | null>(null)
+const spaceMaintenance = ref(false)
 const healthPanel = ref<RefreshablePanel | null>(null)
 const userPanel = ref<RefreshablePanel | null>(null)
 const platform = navigator.platform.toLowerCase().includes('win') ? 'windows' : 'linux'
@@ -160,10 +174,16 @@ function changeLanguage(value: string | number | boolean | undefined) {
 
 async function load() {
   if (activeTab.value === 'retention') {
-    await retentionPanel.value?.refresh()
+    await Promise.all([retentionPanel.value?.refresh(), spacePanel.value?.refresh()])
     return
   }
-  Object.assign(form, await apiGet('/settings'))
+  try {
+    Object.assign(form, await apiGet('/settings'))
+  } catch (error) {
+    if ((error as ApiError).status !== 503 || !canManageSettings.value) throw error
+    activeTab.value = 'retention'
+    return
+  }
   form.language = locale.value
   form.deploymentConcurrency = Number(form.deploymentConcurrency)
   now.value = new Date().toISOString()
@@ -180,6 +200,10 @@ async function save() {
   form.deploymentConcurrency = Number(form.deploymentConcurrency)
   now.value = new Date().toISOString()
 }
+// A visit during reclamation can defer the initial settings request.
+watch(activeTab, tab => {
+  if (tab !== 'retention' && !now.value) void load()
+})
 onMounted(load)
 </script>
 

@@ -33,6 +33,7 @@ import (
 )
 
 type API struct {
+	space            *maintenance.SpaceController
 	retention        *maintenance.RetentionController
 	cfg              config.Config
 	store            *store.Store
@@ -73,9 +74,11 @@ func NewWithRealtime(cfg config.Config, s *store.Store, tasks *worker.Manager, e
 	api.retention = maintenance.NewRetentionController(s, tasks, cfg.DatabasePath, func() maintenance.RetentionConfig {
 		return maintenance.RetentionConfig{AuditRetentionDays: api.cfg.AuditRetentionDays, TaskRetentionDays: api.cfg.TaskRetentionDays}
 	})
+	api.space = maintenance.NewSpaceController(api.retention, cfg.DatabasePath, cfg.DatabaseBackupDir)
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer, api.securityHeaders, api.limitRequestBody)
 	r.Route("/api/v2", func(r chi.Router) {
+		r.Use(api.spaceGate)
 		r.Get("/health/live", api.healthLive)
 		r.Get("/health/ready", api.healthReady)
 		r.Post("/auth/login", api.login)
@@ -101,6 +104,10 @@ func NewWithRealtime(cfg config.Config, s *store.Store, tasks *worker.Manager, e
 			r.Delete("/maintenance/database-backups", api.requirePermission(rbac.SettingsManage, api.deleteDatabaseBackups))
 			r.Post("/maintenance/database-backup/run", api.requirePermission(rbac.SettingsManage, api.runDatabaseBackup))
 			r.Get("/maintenance/retention", api.requirePermission(rbac.SettingsManage, api.getRetention))
+			r.Get("/maintenance/space", api.requirePermission(rbac.SettingsManage, api.getSpace))
+			r.Get("/maintenance/space/progress", api.requirePermission(rbac.SettingsManage, api.spaceProgress))
+			r.Post("/maintenance/space/run", api.requirePermission(rbac.SettingsManage, api.runSpace))
+			r.Post("/maintenance/space/release", api.requirePermission(rbac.SettingsManage, api.releaseSpace))
 			r.Put("/maintenance/retention", api.requirePermission(rbac.SettingsManage, api.putRetention))
 			r.Post("/maintenance/retention/run", api.requirePermission(rbac.SettingsManage, api.runRetentionCleanup))
 			r.Post("/maintenance/retention/pause", api.requirePermission(rbac.SettingsManage, api.pauseRetention))

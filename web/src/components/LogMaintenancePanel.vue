@@ -71,7 +71,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { apiGet, apiPost, apiPut } from '../api/client'
+import { apiGet, apiPost, apiPut, type ApiError } from '../api/client'
 import { confirmAction } from '../composables/useConfirmAction'
 import { useI18n } from '../i18n'
 import StatusTag from './StatusTag.vue'
@@ -105,6 +105,7 @@ type Retention = {
 }
 type Action = 'run' | 'save' | 'resume' | 'pause' | 'discard'
 const props = defineProps<{ active: boolean, canManage: boolean, disabledReason: string }>()
+const emit = defineEmits<{ recheckSpace: [] }>()
 const { t } = useI18n()
 const endpoint = '/maintenance/retention'
 const fields = [
@@ -137,6 +138,7 @@ const canStart = computed(() => state.value?.status === 'idle' || state.value?.s
 const canPause = computed(() => state.value?.status === 'pending' || state.value?.status === 'running')
 const canResume = computed(() => state.value?.status === 'paused' || state.value?.status === 'failed')
 const inProgress = computed(() => canPause.value || state.value?.status === 'pausing' || canResume.value)
+watch(inProgress, () => emit('recheckSpace'))
 const totalDeleted = computed(() => Object.values(state.value?.deleted ?? {}).reduce((sum, count) => sum + count, 0))
 
 function timestamp(value?: string) {
@@ -190,7 +192,9 @@ async function refresh() {
     const data = await apiGet<Retention>(endpoint)
     if (request === generation) accept(data)
   } catch (error) {
-    if (request === generation) loadError.value = error instanceof Error ? error.message : t('retention.loadFailed')
+    if (request !== generation) return
+    if ((error as ApiError).status === 503) emit('recheckSpace')
+    loadError.value = error instanceof Error ? error.message : t('retention.loadFailed')
   } finally {
     if (request === generation) scheduleRefresh()
   }

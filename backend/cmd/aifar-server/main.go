@@ -15,6 +15,7 @@ import (
 	"aifar-deployment/backend/internal/config"
 	"aifar-deployment/backend/internal/httpapi"
 	"aifar-deployment/backend/internal/realtime"
+	"aifar-deployment/backend/internal/reclaim"
 	"aifar-deployment/backend/internal/resource"
 	"aifar-deployment/backend/internal/store"
 	"aifar-deployment/backend/internal/worker"
@@ -56,6 +57,9 @@ func main() {
 	}
 	defer processLock.Close()
 	cfg.DatabasePath = processLock.DatabasePath()
+	if err := reclaim.Recover(cfg.DatabasePath); err != nil {
+		log.Fatalf("SQLite maintenance recovery failed, refusing to open database: %v", err)
+	}
 	db, err := store.OpenWithSecrets(cfg.DatabasePath, cfg.CredentialSecret, cfg.PreviousCredentialSecret)
 	if err != nil {
 		log.Fatalf("open database: %v", err)

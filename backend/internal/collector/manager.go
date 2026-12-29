@@ -95,6 +95,10 @@ func (m *Manager) RunOnce(ctx context.Context) {
 	if m == nil || m.store == nil {
 		return
 	}
+	if !m.store.BeginCollection() {
+		return
+	}
+	defer m.store.EndCollection()
 	m.run(ctx, "servers", m.collectServers)
 	m.run(ctx, "docker.summary", m.collectDockerSummaries)
 	m.run(ctx, "app.instances", m.collectAppInstances)
