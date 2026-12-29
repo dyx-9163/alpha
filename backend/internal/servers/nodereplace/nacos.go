@@ -194,7 +194,7 @@ func (work replacement) replaceNacos(ctx context.Context, log installerkit.Logge
 				return err
 			}
 		}
-		if err := work.waitNacos(ctx, credential, joined, true); err != nil {
+		if err := work.waitNacos(ctx, true); err != nil {
 			return err
 		}
 	}
@@ -203,7 +203,7 @@ func (work replacement) replaceNacos(ctx context.Context, log installerkit.Logge
 			return err
 		}
 	}
-	if err := work.waitNacos(ctx, credential, final, false); err != nil {
+	if err := work.waitNacos(ctx, false); err != nil {
 		return err
 	}
 	return work.stopOld(ctx, "aifar-nacos")
@@ -296,14 +296,19 @@ func nacosViewMatches(body string, expected []string) bool {
 	return slices.Equal(addresses, expected)
 }
 
-func (work replacement) waitNacos(ctx context.Context, credential store.Credential, expected []string, includeOld bool) error {
+func (work replacement) verifyNacos(ctx context.Context, includeOld bool) error {
 	nodes := work.nacosNodes(includeOld)
-	return waitReady(ctx, 3*time.Minute, errNacos, func(check context.Context) bool {
-		for _, node := range nodes {
-			if !work.nacosMembers(check, work.plan.servers[node.ID], node.Port, credential, expected) {
-				return false
-			}
+	expected := nacosAddresses(nodes)
+	for _, node := range nodes {
+		if !work.nacosMembers(ctx, work.plan.servers[node.ID], node.Port, work.nacosAccess, expected) {
+			return errNacos
 		}
-		return true
+	}
+	return nil
+}
+
+func (work replacement) waitNacos(ctx context.Context, includeOld bool) error {
+	return waitReady(ctx, 3*time.Minute, errNacos, func(check context.Context) bool {
+		return work.verifyNacos(check, includeOld) == nil
 	})
 }

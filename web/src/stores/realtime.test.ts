@@ -10,7 +10,7 @@ vi.mock('../api/client', () => ({
   eventStreamUrl: () => '/api/v2/events'
 }))
 
-import { type StatusSnapshot, useRealtimeStore } from './realtime'
+import { applyRealtimeStatusToAppInstance, type StatusSnapshot, useRealtimeStore } from './realtime'
 import { applyRealtimeStatusToServer } from '../servers/realtimeStatus'
 import type { ServerRecord } from '../servers/types'
 
@@ -31,6 +31,35 @@ describe('realtime status snapshots', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     apiGetMock.mockReset()
+  })
+
+  it('ignores a retired server’s status and metadata when replacement keeps the instance ID', () => {
+    const instance = { id: 'instance-1', serverId: 'target', status: 'running', metadata: '{"endpoint":"new"}' }
+    const stale = snapshot({ serverId: 'source', status: 'failed', payload: { details: { endpoint: 'old' } } })
+    expect(applyRealtimeStatusToAppInstance(instance, stale)).toBe(instance)
+  })
+
+  it.each([
+    ['target', 'target'],
+    ['target', undefined],
+    [undefined, 'target']
+  ])('keeps real failures and legacy statuses for instance server %s and snapshot server %s', (serverId, snapshotServerId) => {
+    const instance = { id: 'instance-1', serverId, status: 'running' }
+    const failed = snapshot({ serverId: snapshotServerId, status: 'failed' })
+    expect(applyRealtimeStatusToAppInstance(instance, failed).status).toBe('failed')
+  })
+
+  it('accepts a replacement server’s reset version and rejects a delayed response for its predecessor', async () => {
+    const store = useRealtimeStore()
+    const retired = snapshot({ serverId: 'source', status: 'failed', version: 74 })
+    store.applyStatusSnapshot(retired)
+    store.applyEvent({
+      type: 'status.updated', resource: 'app.instance', resourceId: 'instance-1',
+      serverId: 'target', status: 'running', version: 1, collectedAt: '2026-07-10T10:01:00Z'
+    })
+    apiGetMock.mockResolvedValueOnce({ items: [retired] })
+    await store.loadStatusSnapshots()
+    expect(store.appInstanceSnapshot('instance-1')).toMatchObject({ serverId: 'target', status: 'running', version: 1 })
   })
 
   it('retains the cache and success markers when loading fails', async () => {

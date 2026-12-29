@@ -78,11 +78,123 @@ func TestReplacementRejectsLateCollectorWrites(t *testing.T) {
 			t.Errorf("%s stale check changed committed record: server=%s want=%s err=%v", prior.ID, got.ServerID, want.ServerID, err)
 		}
 	}
-	if _, err := data.GetStatusSnapshot(snapshot.Scope, snapshot.ResourceID); !store.IsNotFound(err) {
-		t.Errorf("old snapshot survived replacement: %v", err)
+	if got, err := data.GetStatusSnapshot(snapshot.Scope, snapshot.ResourceID); err != nil || got.ServerID != "s4" || got.Status != "running" || got.Version != 2 {
+		t.Errorf("missing verified replacement snapshot: %+v %v", got, err)
 	}
 	if _, _, err := data.UpsertStatusSnapshot(snapshot); !errors.Is(err, store.ErrAppInstanceConflict) {
 		t.Errorf("late snapshot not rejected: %v", err)
+	}
+}
+
+func TestReplacementPublishesVerifiedHealthBeforeFirstPoll(t *testing.T) {
+	data := replacementFixture(t)
+	fake := newFakeRemote()
+	service := New(data, fake)
+	// Reproduce a resumed task whose source already has stale component checks.
+	for app, status := range map[string]string{"nacos": "unavailable", "redis": "failed"} {
+		old, err := data.GetAppInstance(app + "-s3")
+		if err != nil {
+			t.Fatal(err)
+		}
+		old.Status = status
+		old.Metadata = strings.TrimSuffix(old.Metadata, "}") + `,"lastCheck":{"status":"failed","message":"retired"},"details":{"error":"retired"}}`
+		if app == "redis" {
+			old.Metadata = strings.TrimSuffix(old.Metadata, "}") + `,"sentinelLastCheck":{"status":"failed","error":"retired"}}`
+		}
+		if _, err := data.SaveAppInstance(old); err != nil {
+			t.Fatal(err)
+		}
+		for _, state := range []string{"running", status} {
+			if _, _, err := data.UpsertStatusSnapshot(store.StatusSnapshot{
+				Scope: "app.instance", ResourceID: old.ID, ServerID: "s3", Status: state, LastError: "retired",
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	plan, err := service.Plan("s3", "s4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task := runReplacement(t, service, plan); task.Status != "success" {
+		t.Fatal(task.Error)
+	}
+	for _, app := range []string{"mysql", "nacos", "redis"} {
+		id := app + "-s3"
+		got, err := data.GetAppInstance(id)
+		if err != nil || got.ServerID != "s4" || got.Status != "running" || strings.Contains(got.Metadata, "retired") {
+			t.Errorf("%s inherited source health: %s %v", app, got.Status, err)
+		}
+		var meta struct {
+			LastCheck, SentinelLastCheck struct{ Status, CheckedAt string }
+		}
+		if err := json.Unmarshal([]byte(got.Metadata), &meta); err != nil || meta.LastCheck.Status != "running" || meta.LastCheck.CheckedAt == "" ||
+			(app == "redis" && meta.SentinelLastCheck != meta.LastCheck) {
+			t.Errorf("%s missing fresh component checks: %+v", app, meta)
+		}
+		snap, err := data.GetStatusSnapshot("app.instance", id)
+		var payload struct{ ServerID, InstanceID, App, Status string }
+		if err != nil || snap.ServerID != "s4" || snap.Status != "running" || snap.LastError != "" ||
+			(app != "mysql" && snap.Version != 3) || json.Unmarshal([]byte(snap.Payload), &payload) != nil ||
+			payload.ServerID != "s4" || payload.InstanceID != id || payload.App != app || payload.Status != "running" {
+			t.Errorf("%s incorrect first snapshot: %+v %v", app, snap, err)
+		}
+		if app != "mysql" {
+			history, err := data.ListStatusSnapshotHistory("app.instance", id, 3)
+			if err != nil || len(history) != 3 || history[0].ServerID != "s4" || history[0].Version != 3 || history[1].ServerID != "s3" {
+				t.Errorf("missing transition in %s history: %+v %v", app, history, err)
+			}
+		}
+	}
+}
+
+func TestReplacementRollsBackHealthOnOwnershipConflict(t *testing.T) {
+	data := replacementFixture(t)
+	if err := data.ReserveNodeReplacement("s3", "s4"); err != nil {
+		t.Fatal(err)
+	}
+	old := store.StatusSnapshot{Scope: "app.instance", ResourceID: "mysql-s3", ServerID: "s3", Status: "failed"}
+	if _, _, err := data.UpsertStatusSnapshot(old); err != nil {
+		t.Fatal(err)
+	}
+	records := []store.NodeReplacementRecord{
+		{InstanceID: old.ResourceID, ExpectedServerID: "s3", ServerID: "s4", Metadata: "{}"},
+		{InstanceID: "redis-s1", ExpectedServerID: "s3", ServerID: "s4", Metadata: "{}"},
+	}
+	if err := data.CompleteNodeReplacement("s3", "s4", "mysql-cluster", records); !errors.Is(err, store.ErrNodeReplacementConflict) {
+		t.Fatalf("expected ownership conflict: %v", err)
+	}
+	if got, err := data.GetAppInstance(old.ResourceID); err != nil || got.ServerID != old.ServerID || got.Status != "installed" {
+		t.Fatalf("partial move: %+v %v", got, err)
+	}
+	if got, err := data.GetStatusSnapshot(old.Scope, old.ResourceID); err != nil || got.ServerID != old.ServerID || got.Status != old.Status || got.Version != 1 {
+		t.Fatalf("partial snapshot: %+v %v", got, err)
+	}
+	if history, err := data.ListStatusSnapshotHistory(old.Scope, old.ResourceID, 2); err != nil || len(history) != 1 {
+		t.Fatalf("partial history: %+v %v", history, err)
+	}
+}
+
+func TestReplacementRejectsLostTargetHealthBeforeCommit(t *testing.T) {
+	for _, app := range []string{"nacos", "redis"} {
+		t.Run(app, func(t *testing.T) {
+			data := replacementFixture(t)
+			fake := newFakeRemote()
+			fake.failFinalComponent = app
+			service := New(data, fake)
+			plan, err := service.Plan("s3", "s4")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if task := runReplacement(t, service, plan); task.Status != "failed" || !fake.redisStopped {
+				t.Fatalf("verification did not block publication: %s %s", task.Status, task.Error)
+			}
+			for _, id := range []string{"mysql-s3", "nacos-s3", "redis-s3"} {
+				if got, err := data.GetAppInstance(id); err != nil || got.ServerID != "s3" {
+					t.Fatalf("published %s without successful verification", id)
+				}
+			}
+		})
 	}
 }
 
@@ -320,15 +432,16 @@ func runReplacement(t *testing.T, service Service, plan Plan) store.Task {
 }
 
 type fakeRemote struct {
-	active          map[string]bool
-	nacosFiles      map[string]string
-	mysqlScripts    map[string]string
-	mysqlMoved      bool
-	nacosStopped    bool
-	redisStopped    bool
-	retainedStopped bool
-	failRedisRetire bool
-	failFinalMySQL  bool
+	active             map[string]bool
+	nacosFiles         map[string]string
+	mysqlScripts       map[string]string
+	mysqlMoved         bool
+	nacosStopped       bool
+	redisStopped       bool
+	retainedStopped    bool
+	failRedisRetire    bool
+	failFinalMySQL     bool
+	failFinalComponent string
 }
 
 func newFakeRemote() *fakeRemote {
@@ -427,6 +540,9 @@ func (f *fakeRemote) RunWithInput(_ context.Context, server store.Server, comman
 	case strings.Contains(command, "v1/auth/users/login"):
 		result.Stdout = `{"accessToken":"fake-token"}`
 	case strings.Contains(string(input), "v1/core/cluster/nodes"):
+		if f.redisStopped && server.ID == "s4" && f.failFinalComponent == "nacos" {
+			return result, errNacos
+		}
 		nodes := []map[string]string{}
 		for _, address := range strings.Fields(f.nacosFiles[server.ID]) {
 			nodes = append(nodes, map[string]string{"address": address, "state": "UP"})
@@ -436,6 +552,9 @@ func (f *fakeRemote) RunWithInput(_ context.Context, server store.Server, comman
 	case strings.Contains(command, "cluster.conf"):
 		f.nacosFiles[server.ID] = string(input)
 	case strings.Contains(command, "'INFO' 'replication'"):
+		if f.redisStopped && server.ID == "s1" && f.failFinalComponent == "redis" {
+			return result, errRedis
+		}
 		if server.ID == "s1" {
 			result.Stdout = "role:master\nmaster_replid:current\nmaster_repl_offset:100"
 		} else {

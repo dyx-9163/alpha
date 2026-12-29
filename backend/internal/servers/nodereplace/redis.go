@@ -140,14 +140,7 @@ func (work replacement) replaceRedis(ctx context.Context, log installerkit.Logge
 			return errRedis
 		}
 	}
-	barrier, err := work.redisCLI(ctx, primary, port, "INFO", "replication")
-	if err != nil {
-		return err
-	}
-	if err := waitReady(ctx, time.Hour, errRedis, func(check context.Context) bool {
-		info, err := work.redisCLI(check, p.target, port, "INFO", "replication")
-		return err == nil && redisReplicaCaughtUp(parseRedisInfo(barrier), parseRedisInfo(info), primary.Host, port)
-	}); err != nil {
+	if err := work.waitRedisReplica(ctx, primary, port, time.Hour); err != nil {
 		return err
 	}
 	servers := []store.Server{p.servers[p.redis.retained[0].instance.ServerID], p.servers[p.redis.retained[1].instance.ServerID], p.target}
@@ -202,6 +195,34 @@ func (work replacement) replaceRedis(ctx context.Context, log installerkit.Logge
 		}
 	}
 	return nil
+}
+
+func (work replacement) verifyRedis(ctx context.Context) error {
+	p := work.plan
+	old := p.redis.old
+	port := old.port("port", 6379)
+	primary, err := work.redisPrimary(ctx)
+	if err != nil || primary.Host != work.redisMaster {
+		return errRedis
+	}
+	servers := []store.Server{p.servers[p.redis.retained[0].instance.ServerID], p.servers[p.redis.retained[1].instance.ServerID], p.target}
+	if !work.redisSentinelsReady(ctx, servers, old.port("sentinelPort", 26379), old.text("masterName"), primary, port, true) {
+		return errRedis
+	}
+	return work.waitRedisReplica(ctx, primary, port, 30*time.Second)
+}
+
+func (work replacement) waitRedisReplica(ctx context.Context, primary store.Server, port int, timeout time.Duration) error {
+	// Compare with one fixed offset. The primary may continue receiving writes.
+	barrier, err := work.redisCLI(ctx, primary, port, "INFO", "replication")
+	if err != nil {
+		return err
+	}
+	offset := parseRedisInfo(barrier)
+	return waitReady(ctx, timeout, errRedis, func(check context.Context) bool {
+		info, err := work.redisCLI(check, work.plan.target, port, "INFO", "replication")
+		return err == nil && redisReplicaCaughtUp(offset, parseRedisInfo(info), primary.Host, port)
+	})
 }
 
 func (work replacement) redisSentinelsReady(ctx context.Context, checkServers []store.Server, sentinelPort int, masterName string, primary store.Server, redisPort int, isFinal bool) bool {

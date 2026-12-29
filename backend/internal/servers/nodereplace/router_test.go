@@ -2,7 +2,6 @@ package nodereplace
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -172,15 +171,15 @@ func TestRouterMovesOnlyAfterVerificationAndResumesWithoutReinstall(t *testing.T
 		t.Fatal(err)
 	}
 	got, err := data.GetAppInstance(old.ID)
-	if err != nil || got.ServerID != "s4" || got.Status != "running" || got.Version != old.Version || strings.Contains(got.Metadata, "10.0.0.3") || strings.Contains(got.Metadata, "lastCheck") {
+	if err != nil || got.ServerID != "s4" || got.Status != "running" || got.Version != old.Version || strings.Contains(got.Metadata, "10.0.0.3") || strings.Contains(got.Metadata, "failed") {
 		t.Fatalf("wrong Router record: %+v %v", got, err)
 	}
 	m, err := parseMember(got)
 	if err != nil || m.text("endpoint") != "10.0.0.4:7446" || m.text("routerVersion") != "26.10.0" || m.text("clusterId") != "mysql-cluster" || m.port("xReadOnlyPort", 0) != 7449 {
 		t.Fatal("lost Router metadata")
 	}
-	if _, err := data.GetStatusSnapshot(snapshot.Scope, old.ID); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("stale snapshot remains: %v", err)
+	if current, err := data.GetStatusSnapshot(snapshot.Scope, old.ID); err != nil || current.ServerID != "s4" || current.Status != "running" || current.Version != 2 {
+		t.Fatalf("missing new Router snapshot: %+v %v", current, err)
 	}
 	if _, _, err := data.UpsertStatusSnapshot(snapshot); !errors.Is(err, store.ErrAppInstanceConflict) {
 		t.Fatal("late source snapshot was accepted")

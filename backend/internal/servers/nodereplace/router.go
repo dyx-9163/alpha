@@ -169,8 +169,6 @@ func (p Plan) routerRecord() member {
 	for offset, key := range routerPortKeys {
 		meta[key] = router.base + offset
 	}
-	delete(meta, "lastCheck")
-	delete(meta, "details")
 	delete(meta, "currentPrimaryEndpoint")
 	return router.member
 }

@@ -78,20 +78,29 @@ func (s *Store) CompleteNodeReplacement(source, target, mysqlClusterID string, r
 		return err
 	}
 	for _, record := range records {
-		// The worker just verified the target secondary and any moved Router. The source's last
-		// status may be failed because its service was intentionally stopped.
-		result, err := tx.Exec(`update app_instances set server_id=?,metadata=?,updated_at=?,
-			status=case when app in ('mysql','mysql-router') and server_id<>? then 'running' else status end
-			where id=? and server_id=?`, record.ServerID, record.Metadata, now, record.ServerID, record.InstanceID, record.ExpectedServerID)
+		if record.ExpectedServerID == record.ServerID {
+			// Only the member list changes on retained Nacos nodes. Keep newer observations.
+			result, err := tx.Exec(`update app_instances set updated_at=?,
+				metadata=json_set(metadata,'$.clusterNodes',json_extract(?,'$.clusterNodes'))
+				where id=? and server_id=? and app='nacos'`, now, record.Metadata, record.InstanceID, record.ServerID)
+			if err := requireNodeReplacementRow(result, err); err != nil {
+				return err
+			}
+			continue
+		}
+		if record.ExpectedServerID != source || record.ServerID != target {
+			return ErrNodeReplacementConflict
+		}
+		// Only publish the services verified by the replacement worker. Never
+		// inherit the last observation of an intentionally stopped source.
+		result, err := tx.Exec(`update app_instances set server_id=?,metadata=?,updated_at=?,status='running'
+			where id=? and server_id=? and app in ('mysql','mysql-router','nacos','redis')`,
+			target, record.Metadata, now, record.InstanceID, source)
 		if err := requireNodeReplacementRow(result, err); err != nil {
 			return err
 		}
-		if record.ExpectedServerID == record.ServerID {
-			continue
-		}
-		// Invalidate the previous owner's current health in the same commit.
-		// Historical samples remain available for diagnostics.
-		if _, err := tx.Exec(`delete from status_snapshots where scope='app.instance' and resource_id=?`, record.InstanceID); err != nil {
+		// Snapshot history sorts local wall times written by UpsertStatusSnapshot.
+		if err := publishReplacementHealth(tx, record.InstanceID, now.Local()); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`update app_cluster_members set server_id=?,updated_at=?,
@@ -109,6 +118,29 @@ func (s *Store) CompleteNodeReplacement(source, target, mysqlClusterID string, r
 		}
 	}
 	return tx.Commit()
+}
+
+// Publish the verified owner in the same transaction as the instance move.
+// Keep versions increasing so a cached source snapshot cannot win on refresh.
+func publishReplacementHealth(tx *sql.Tx, id string, now time.Time) error {
+	result, err := tx.Exec(`insert into status_snapshots
+		(scope,resource_id,server_id,status,payload,last_error,version,collected_at,updated_at)
+		select 'app.instance',id,server_id,status,
+			json_object('app',app,'instanceId',id,'serverId',server_id,'version',version,
+				'topology',topology,'status',status,'message','','details',json('{}'),'updatedAt',?),
+			'',1,?,? from app_instances where id=?
+		on conflict(scope,resource_id) do update set
+			server_id=excluded.server_id,status=excluded.status,payload=excluded.payload,last_error='',
+			version=status_snapshots.version+1,collected_at=excluded.collected_at,updated_at=excluded.updated_at`,
+		now.UTC().Format(time.RFC3339Nano), now, now, id)
+	if err := requireNodeReplacementRow(result, err); err != nil {
+		return err
+	}
+	_, err = tx.Exec(`insert into status_snapshot_history
+		(scope,resource_id,server_id,status,payload,last_error,version,collected_at,created_at)
+		select scope,resource_id,server_id,status,payload,last_error,version,collected_at,updated_at
+		from status_snapshots where scope='app.instance' and resource_id=?`, id)
+	return err
 }
 
 func requireNodeReplacementRow(result sql.Result, err error) error {

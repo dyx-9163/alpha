@@ -251,7 +251,7 @@ export const useRealtimeStore = defineStore('realtime', {
 })
 
 export function applyRealtimeStatusToAppInstance<T extends AppInstanceLike>(instance: T, snapshot?: StatusSnapshot): T {
-  if (!snapshot || normalizeString(snapshot.scope) !== 'app.instance') {
+  if (!snapshot || normalizeString(snapshot.scope) !== 'app.instance' || differentServers(instance.serverId, snapshot.serverId)) {
     return instance
   }
   const payload = objectRecord(snapshot.payload)
@@ -368,9 +368,17 @@ function mergeStatusSnapshots(
   return { snapshotsByKey: next, changed }
 }
 
+function differentServers(left?: string, right?: string) {
+  const a = normalizeString(left)
+  const b = normalizeString(right)
+  return Boolean(a && b && a !== b)
+}
+
 function compareSnapshotFreshness(candidate: StatusSnapshot, current: StatusSnapshot) {
+  // Older Panels reset snapshot versions when moving an instance to another server.
+  const moved = candidate.scope === 'app.instance' && differentServers(candidate.serverId, current.serverId)
   const versionComparison = numericVersion(candidate.version) - numericVersion(current.version)
-  if (versionComparison !== 0) {
+  if (!moved && versionComparison !== 0) {
     return Math.sign(versionComparison)
   }
   const candidateTimes = snapshotTimes(candidate)
