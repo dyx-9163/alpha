@@ -26,7 +26,9 @@ func (f *foreground) enter(now time.Time) {
 	defer f.mu.Unlock()
 	// Requests from one page often arrive in a burst. Reserve time before
 	// recurring bursts only when consecutive intervals agree within 10%.
-	if f.active == 0 && now.Sub(f.last) >= 50*time.Millisecond {
+	// A follow-up request just after a slow response (e.g. login) is
+	// part of that burst. It must not reset an established poll interval.
+	if f.active == 0 && !now.Before(f.quietUntil) && now.Sub(f.last) >= 50*time.Millisecond {
 		d := now.Sub(f.last)
 		f.period = 0
 		if d <= 5*time.Second && d >= f.gap-f.gap/10 && d <= f.gap+f.gap/10 {
@@ -55,25 +57,26 @@ func (f *foreground) leave(start, now time.Time, write bool) {
 	}
 }
 
-func (f *foreground) pressure(now time.Time, cost time.Duration) (time.Duration, bool) {
+func (f *foreground) pressure(now time.Time, t *throttle) time.Duration {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	slow := now.Before(f.slowUntil)
+	t.slowAPI = now.Before(f.slowUntil)
+	t.interactive = now.Sub(f.last) < time.Second
 	if f.active > 0 {
-		return 5 * time.Millisecond, slow
+		return 5 * time.Millisecond
 	}
 	if d := f.quietUntil.Sub(now); d > 0 {
-		return d, slow
+		return d
 	}
 	if f.period > 0 {
 		// Do not wait indefinitely if polling stops or changes cadence.
-		lead := min(f.period/3, max(15*time.Millisecond, cost+cost/2))
+		lead := min(f.period/3, max(20*time.Millisecond, 2*t.cost))
 		until := f.last.Add(f.period).Sub(now)
 		if until <= lead && until > -5*time.Millisecond {
-			return until + 5*time.Millisecond, slow
+			return until + 5*time.Millisecond
 		}
 	}
-	return 0, slow
+	return 0
 }
 
 type RetentionMetrics struct {
@@ -93,10 +96,8 @@ func (c *RetentionController) yield(t *throttle, s *RetentionState) (time.Durati
 	if c.tasks.HasOtherJobs(s.TaskID) {
 		return 250 * time.Millisecond, "job"
 	}
-	if d, slow := c.traffic.pressure(time.Now(), t.cost); d > 0 {
+	if d := c.traffic.pressure(time.Now(), t); d > 0 {
 		return d, "foreground"
-	} else {
-		t.slowAPI = slow
 	}
 	if c.db.RetentionBusy() {
 		return 5 * time.Millisecond, "database"
@@ -153,6 +154,25 @@ func (t *throttle) tune(p RetentionPolicy, elapsed time.Duration, tableChanged b
 		t.reason = "backoff"
 	case !tableChanged && t.cost < target:
 		t.limit = min(p.BatchSize, t.limit+max(8, t.limit/4))
+	}
+	// Reducing row count cannot prevent storage flush stalls. Leave time
+	// for unpredicted requests too, even with no observed connection wait.
+	// On sustained traffic aim for at most half the time on the connection,
+	// or a third while recovering from a stall that affected a caller.
+	if t.interactive {
+		rest := cost
+		if t.slowAPI || (t.sample.Contended && cost >= 80*time.Millisecond) {
+			t.recoverUntil = time.Now().Add(8 * time.Second)
+		}
+		if time.Now().Before(t.recoverUntil) {
+			rest *= 2
+		}
+		if rest > delay {
+			delay = rest
+			if t.reason == "" {
+				t.reason = "foreground"
+			}
+		}
 	}
 	return delay
 }

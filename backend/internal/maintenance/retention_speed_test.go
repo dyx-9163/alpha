@@ -65,34 +65,60 @@ func TestRetentionAdaptiveLimits(t *testing.T) {
 
 func TestRetentionForegroundPressure(t *testing.T) {
 	var f foreground
+	var b throttle
 	at := time.Unix(100, 0)
 	ms := time.Millisecond
 	for range 3 {
 		f.enter(at)
-		if d, _ := f.pressure(at.Add(time.Second), 0); d <= 0 {
+		if d := f.pressure(at.Add(time.Second), &b); d <= 0 {
 			t.Fatal("did not yield to in-flight read")
 		}
 		f.leave(at, at.Add(ms), false)
 		at = at.Add(200 * ms)
 	}
-	if d, slow := f.pressure(at.Add(-20*ms), 18*ms); d <= 0 || slow {
+	b.cost = 18 * ms
+	if d := f.pressure(at.Add(-20*ms), &b); d <= 0 || b.slowAPI || !b.interactive {
 		t.Fatal("did not reserve time before recurring poll")
 	}
-	if d, _ := f.pressure(at.Add(10*ms), 18*ms); d != 0 {
+	if d := f.pressure(at.Add(10*ms), &b); d != 0 {
 		t.Fatal("kept waiting after polling stopped")
 	}
 	f.enter(at)
 	f.leave(at, at.Add(20*ms), true)
-	if d, slow := f.pressure(at.Add(50*ms), 0); d <= 0 || slow {
+	if d := f.pressure(at.Add(50*ms), &b); d <= 0 || b.slowAPI {
 		t.Fatal("write grace period")
+	}
+	f.enter(at.Add(55 * ms))
+	f.leave(at.Add(55*ms), at.Add(56*ms), false)
+	if f.period != 200*ms {
+		t.Fatal("follow-up request disrupted the poll interval")
 	}
 	f.enter(at.Add(100 * ms))
 	f.leave(at.Add(100*ms), at.Add(160*ms), false)
-	if d, slow := f.pressure(at.Add(300*ms), 0); d != 0 || !slow {
+	if d := f.pressure(at.Add(300*ms), &b); d != 0 || !b.slowAPI {
 		t.Fatal("expected reduced speed after slow read")
 	}
-	if d, slow := f.pressure(at.Add(2*time.Second), 0); d != 0 || slow {
+	if d := f.pressure(at.Add(2*time.Second), &b); d != 0 || b.slowAPI || b.interactive {
 		t.Fatal("did not recover")
+	}
+}
+
+func TestRetentionLeavesTimeForIrregularTraffic(t *testing.T) {
+	p := RetentionPolicy{Mode: "smart", BatchSize: 500, IntervalMS: 5}
+	b := throttle{limit: 100, interactive: true}
+	b.sample.Transaction = 20 * time.Millisecond
+	if d := b.tune(p, 0, false); d != b.sample.Transaction || b.reason != "foreground" {
+		t.Fatalf("no room for requests: %+v", b)
+	}
+	b.sample = store.RetentionTiming{Transaction: 150 * time.Millisecond, Contended: true}
+	b.tune(p, 0, false)
+	b.sample = store.RetentionTiming{Transaction: 20 * time.Millisecond}
+	if d := b.tune(p, 0, false); d < 2*b.sample.Transaction {
+		t.Fatalf("did not protect foreground after a stall: %v", d)
+	}
+	b.interactive = false
+	if d := b.tune(p, 0, true); d != 5*time.Millisecond {
+		t.Fatalf("did not accelerate on idle: %v", d)
 	}
 }
 

@@ -47,6 +47,8 @@ type throttle struct {
 	cost, wait       time.Duration
 	reason           string
 	slowAPI          bool
+	interactive      bool
+	recoverUntil     time.Time
 	sample           store.RetentionTiming
 	since            time.Time
 	removed, scanned int64
