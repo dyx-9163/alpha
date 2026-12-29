@@ -13,6 +13,10 @@ import (
 )
 
 func (a *API) getSettings(w http.ResponseWriter, r *http.Request) {
+	policy, err := a.retention.Policy()
+	if err != nil {
+		policy.AuditDays, policy.TaskDays = a.cfg.AuditRetentionDays, a.cfg.TaskRetentionDays
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"language":                 a.store.GetSetting("language", "zh"),
 		"deploymentConcurrency":    a.store.GetSetting("deploymentConcurrency", fmt.Sprintf("%d", a.cfg.DeploymentConcurrency)),
@@ -28,8 +32,8 @@ func (a *API) getSettings(w http.ResponseWriter, r *http.Request) {
 		"authMaxFailures":          a.cfg.AuthMaxFailures,
 		"authLockoutSeconds":       a.cfg.AuthLockoutSeconds,
 		"maxRequestBodyBytes":      a.cfg.MaxRequestBodyBytes,
-		"auditRetentionDays":       a.cfg.AuditRetentionDays,
-		"taskRetentionDays":        a.cfg.TaskRetentionDays,
+		"auditRetentionDays":       policy.AuditDays,
+		"taskRetentionDays":        policy.TaskDays,
 		"collectorIntervalSeconds": a.cfg.CollectorIntervalSecs,
 		"moduleStatus": map[string]string{
 			"servers": "available", "apps": "available", "containers": "available",

@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"aifar-deployment/backend/internal/i18n"
+	"aifar-deployment/backend/internal/rbac"
 	"aifar-deployment/backend/internal/store"
 	"aifar-deployment/backend/internal/taskmeta"
 
@@ -80,6 +81,23 @@ func (a *API) taskEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) cancelTask(w http.ResponseWriter, r *http.Request) {
+	// Cancelling cleanup also pauses the schedule. Apply the same permission
+	// as the maintenance page, including when invoked from the task center.
+	if !rbac.Allows(currentUser(r).Role, rbac.SettingsManage) {
+		kind, err := a.store.TaskType(chi.URLParam(r, "id"))
+		if err != nil && !store.IsNotFound(err) {
+			respond(w, nil, err)
+			return
+		}
+		if kind == "maintenance.retention.run" {
+			a.requirePermission(rbac.SettingsManage, a.cancelManagedTask)(w, r)
+			return
+		}
+	}
+	a.cancelManagedTask(w, r)
+}
+
+func (a *API) cancelManagedTask(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	cancelled := a.tasks.Cancel(id)
 	if cancelled {

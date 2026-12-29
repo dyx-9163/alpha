@@ -2,6 +2,8 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
+	"reflect"
 	"strings"
 	"time"
 
@@ -103,12 +105,60 @@ func (s *Store) UpsertStatusSnapshot(snapshot StatusSnapshot) (StatusSnapshot, b
 	if rows == 0 {
 		return snapshot, false, ErrAppInstanceConflict
 	}
-	if changed {
+	if recordSnapshotHistory(current, snapshot, changed) {
 		_, err = s.db.Exec(`insert into status_snapshot_history(scope,resource_id,server_id,status,payload,last_error,version,collected_at,created_at)
 			values(?,?,?,?,?,?,?,?,?)`,
 			snapshot.Scope, snapshot.ResourceID, snapshot.ServerID, snapshot.Status, snapshot.Payload, snapshot.LastError, snapshot.Version, snapshot.CollectedAt, time.Now())
 	}
 	return snapshot, changed, err
+}
+
+// Sample history only. The live payload, version and realtime changed flag
+// still reflect every observation. Use the preceding snapshot, never a scan
+// of the (potentially large) history table, to detect the first poll each UTC hour.
+func recordSnapshotHistory(previous, next StatusSnapshot, changed bool) bool {
+	if next.Scope != "app.instance" || previous.ResourceID == "" ||
+		previous.ServerID != next.ServerID || previous.Status != next.Status || previous.LastError != next.LastError {
+		return changed
+	}
+	newHour := next.CollectedAt.Truncate(time.Hour).After(previous.CollectedAt.Truncate(time.Hour))
+	if !changed && !newHour {
+		return false
+	}
+	before := appSnapshotHistoryState(previous.Payload)
+	if before == nil {
+		return changed
+	}
+	return newHour || !reflect.DeepEqual(before, appSnapshotHistoryState(next.Payload))
+}
+
+func appSnapshotHistoryState(payload string) map[string]any {
+	decoder := json.NewDecoder(strings.NewReader(payload))
+	decoder.UseNumber() // Keep exact counters, including values above 2^53.
+	var state map[string]any
+	if decoder.Decode(&state) != nil || strings.TrimSpace(payload[decoder.InputOffset():]) != "" {
+		return nil
+	}
+	// Only these paths are poll timestamps in collectAppInstances. Preserve
+	// business timestamps, timeouts, readings and any unrecognized legacy data.
+	if !removePollTimestamp(state, "updatedAt") {
+		return nil
+	}
+	details, _ := state["details"].(map[string]any)
+	removePollTimestamp(details, "checkedAt")
+	return state
+}
+
+func removePollTimestamp(fields map[string]any, key string) bool {
+	value, ok := fields[key].(string)
+	if !ok {
+		return false
+	}
+	if _, err := time.Parse(time.RFC3339, value); err != nil {
+		return false
+	}
+	delete(fields, key)
+	return true
 }
 
 func (s *Store) GetStatusSnapshot(scope, resourceID string) (StatusSnapshot, error) {

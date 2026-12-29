@@ -1,11 +1,22 @@
 package store
 
 import (
+	"database/sql"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
 )
+
+// ReadSetting distinguishes an absent setting from an unavailable database.
+func (s *Store) ReadSetting(key string) (string, error) {
+	var value string
+	err := s.db.QueryRow(`select value from settings where key=?`, key).Scan(&value)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return value, err
+}
 
 func (s *Store) GetSetting(key, fallback string) string {
 	var value string

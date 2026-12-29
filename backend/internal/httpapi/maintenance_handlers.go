@@ -161,9 +161,9 @@ func (a *API) runDatabaseBackup(w http.ResponseWriter, r *http.Request) {
 	service := a.maintenanceService()
 	actor := currentUser(r).Username
 	taskType := "maintenance.database.backup"
-	task, err := a.store.CreateTask(store.Task{Type: taskType, Target: target, Status: "pending", CreatedBy: actor})
+	task, err := a.retention.CreateBackupTask(store.Task{Type: taskType, Target: target, Status: "pending", CreatedBy: actor})
 	if err != nil {
-		respondTask(w, task, err)
+		writeRetentionError(w, r, err)
 		return
 	}
 	if err := a.storeTaskPlanOrDelete(task.ID, simpleTaskPlan(target, databaseBackupSteps(lang))); err != nil {
@@ -200,104 +200,8 @@ func (a *API) runDatabaseBackup(w http.ResponseWriter, r *http.Request) {
 	})
 	if err == nil {
 		a.audit(r, taskType, target, "running", i18n.Text(lang, "api.databaseBackupStarted"))
-	}
-	respondTask(w, task, err)
-}
-
-func (a *API) runRetentionCleanup(w http.ResponseWriter, r *http.Request) {
-	lang := languageFromRequest(r)
-	target := "control-plane"
-	service := a.maintenanceService()
-	actor := currentUser(r).Username
-	taskType := "maintenance.retention.run"
-	task, err := a.store.CreateTask(store.Task{Type: taskType, Target: target, Status: "pending", CreatedBy: actor})
-	if err != nil {
-		respondTask(w, task, err)
-		return
-	}
-	historyCleanups := []struct {
-		step      simpleTaskStep
-		resultKey string
-		run       func(context.Context, maintenance.RetentionPlan) (int, error)
-	}{
-		{
-			step:      simpleTaskStep{"cleanup-status-history", i18n.Text(lang, "maintenance.cleanupStatusHistoryStep")},
-			resultKey: "maintenance.statusHistoryDeleted",
-			run:       service.CleanupStatusHistory,
-		},
-		{
-			step:      simpleTaskStep{"cleanup-alert-events", i18n.Text(lang, "maintenance.cleanupAlertEventsStep")},
-			resultKey: "maintenance.alertEventsDeleted",
-			run:       service.CleanupAlertEvents,
-		},
-	}
-	steps := []simpleTaskStep{
-		{"cleanup-audit", i18n.Text(lang, "maintenance.cleanupAuditStep")},
-		{"cleanup-tasks", i18n.Text(lang, "maintenance.cleanupTasksStep")},
-	}
-	for _, cleanup := range historyCleanups {
-		steps = append(steps, cleanup.step)
-	}
-	if err := a.storeTaskPlanOrDelete(task.ID, simpleTaskPlan(target, steps)); err != nil {
-		writeError(w, http.StatusInternalServerError, "MAINTENANCE_PLAN_STORE_FAILED", err.Error(), map[string]any{"target": target})
-		return
-	}
-	task, err = a.tasks.StartExistingWithLanguage(task, lang, func(ctx context.Context, log worker.Logger) error {
-		plan := service.Plan(time.Now())
-		log.StartTarget(target)
-
-		log.StartStep(target, "cleanup-audit", i18n.Text(lang, "maintenance.cleanupAuditStep"), 1)
-		if err := ctx.Err(); err != nil {
-			log.FinishStep(target, "cleanup-audit", "cancelled", err.Error())
-			log.FinishTarget(target, "cancelled", err.Error())
-			return err
-		}
-		auditDeleted, err := service.CleanupAudit(plan)
-		if err != nil {
-			log.FinishStep(target, "cleanup-audit", "failed", err.Error())
-			log.FinishTarget(target, "failed", err.Error())
-			return err
-		}
-		log.Info(i18n.Text(lang, "maintenance.auditDeleted"), auditDeleted, formatRetentionCutoff(plan.AuditCutoff))
-		log.FinishStep(target, "cleanup-audit", "success", "")
-
-		log.StartStep(target, "cleanup-tasks", i18n.Text(lang, "maintenance.cleanupTasksStep"), 2)
-		if err := ctx.Err(); err != nil {
-			log.FinishStep(target, "cleanup-tasks", "cancelled", err.Error())
-			log.FinishTarget(target, "cancelled", err.Error())
-			return err
-		}
-		tasksDeleted, err := service.CleanupTasks(plan)
-		if err != nil {
-			log.FinishStep(target, "cleanup-tasks", "failed", err.Error())
-			log.FinishTarget(target, "failed", err.Error())
-			return err
-		}
-		log.Info(i18n.Text(lang, "maintenance.tasksDeleted"), tasksDeleted, formatRetentionCutoff(plan.TaskCutoff))
-		log.FinishStep(target, "cleanup-tasks", "success", "")
-
-		for i, cleanup := range historyCleanups {
-			name := cleanup.step.name
-			log.StartStep(target, name, cleanup.step.title, i+3)
-			deleted, err := cleanup.run(ctx, plan)
-			if cancelErr := ctx.Err(); cancelErr != nil {
-				log.FinishStep(target, name, "cancelled", cancelErr.Error())
-				log.FinishTarget(target, "cancelled", cancelErr.Error())
-				return cancelErr
-			}
-			if err != nil {
-				log.FinishStep(target, name, "failed", err.Error())
-				log.FinishTarget(target, "failed", err.Error())
-				return err
-			}
-			log.Info(i18n.Text(lang, cleanup.resultKey), deleted, formatRetentionCutoff(plan.TaskCutoff))
-			log.FinishStep(target, name, "success", "")
-		}
-		log.FinishTarget(target, "success", "")
-		return nil
-	})
-	if err == nil {
-		a.audit(r, taskType, target, "running", i18n.Text(lang, "api.retentionCleanupStarted"))
+	} else {
+		_ = a.store.UpdateTaskStatus(task.ID, "failed", err.Error())
 	}
 	respondTask(w, task, err)
 }
@@ -316,13 +220,6 @@ func databaseBackupSteps(lang string) []simpleTaskStep {
 		{"backup-database", i18n.Text(lang, "maintenance.backupDatabaseStep")},
 		{"verify-backup", i18n.Text(lang, "maintenance.verifyBackupStep")},
 	}
-}
-
-func formatRetentionCutoff(cutoff time.Time) string {
-	if cutoff.IsZero() {
-		return "-"
-	}
-	return cutoff.Format(time.RFC3339)
 }
 
 func isInvalidBackupNameError(err error) bool {

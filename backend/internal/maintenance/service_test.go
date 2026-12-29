@@ -1,12 +1,10 @@
 package maintenance
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"aifar-deployment/backend/internal/store"
 )
@@ -21,22 +19,6 @@ func (fakeStore) BackupDatabase(path string) (int64, string, error) {
 		return 0, "", err
 	}
 	return 6, strings.Repeat("a", 64), nil
-}
-
-func (fakeStore) DeleteAuditLogsBefore(time.Time) (int, error) {
-	return 0, nil
-}
-
-func (fakeStore) DeleteFinishedTasksBefore(time.Time) (int, error) {
-	return 0, nil
-}
-
-func (fakeStore) DeleteStatusSnapshotHistoryBefore(context.Context, time.Time) (int, error) {
-	return 0, nil
-}
-
-func (fakeStore) DeleteAlertEventsBefore(context.Context, time.Time) (int, error) {
-	return 0, nil
 }
 
 func TestListAndDeleteDatabaseBackups(t *testing.T) {

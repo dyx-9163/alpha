@@ -39,12 +39,19 @@
             <DataMaintenancePanel
               ref="maintenancePanel"
               :backup-dir="form.databaseBackupDir"
-              :audit-retention-days="form.auditRetentionDays"
-              :task-retention-days="form.taskRetentionDays"
               :can-manage="canManageSettings"
               :disabled-reason="deniedText"
             />
           </div>
+        </el-tab-pane>
+
+        <el-tab-pane :label="t('settings.logMaintenance')" name="retention" lazy>
+          <LogMaintenancePanel
+            ref="retentionPanel"
+            :active="activeTab === 'retention'"
+            :can-manage="canManageSettings"
+            :disabled-reason="deniedText"
+          />
         </el-tab-pane>
 
         <el-tab-pane :label="t('settings.userManagement')" name="users">
@@ -99,6 +106,7 @@ import { apiGet, apiPut } from '../api/client'
 import ControlPlaneHealthPanel from '../components/ControlPlaneHealthPanel.vue'
 import DataMaintenancePanel from '../components/DataMaintenancePanel.vue'
 import KeyValueGrid from '../components/KeyValueGrid.vue'
+import LogMaintenancePanel from '../components/LogMaintenancePanel.vue'
 import UserManagementPanel from '../components/UserManagementPanel.vue'
 import { usePermissions } from '../composables/usePermissions'
 import { useI18n } from '../i18n'
@@ -114,6 +122,7 @@ const form = reactive<any>({ language: locale.value, deploymentConcurrency: 2, m
 const activeTab = ref('general')
 const now = ref('')
 const maintenancePanel = ref<RefreshablePanel | null>(null)
+const retentionPanel = ref<RefreshablePanel | null>(null)
 const healthPanel = ref<RefreshablePanel | null>(null)
 const userPanel = ref<RefreshablePanel | null>(null)
 const platform = navigator.platform.toLowerCase().includes('win') ? 'windows' : 'linux'
@@ -150,6 +159,10 @@ function changeLanguage(value: string | number | boolean | undefined) {
 }
 
 async function load() {
+  if (activeTab.value === 'retention') {
+    await retentionPanel.value?.refresh()
+    return
+  }
   Object.assign(form, await apiGet('/settings'))
   form.language = locale.value
   form.deploymentConcurrency = Number(form.deploymentConcurrency)

@@ -146,12 +146,12 @@ func (m *Manager) StartExistingWithLanguage(task store.Task, lang string, job Jo
 		m.mu.Unlock()
 		return task, errors.New(i18n.Text(lang, "worker.taskAlreadyStarted"))
 	}
-	persisted, _, err := m.store.GetTask(task.ID)
+	status, err := m.store.TaskStatus(task.ID)
 	if err != nil {
 		m.mu.Unlock()
 		return task, err
 	}
-	if persisted.Status != "pending" {
+	if status != "pending" {
 		m.mu.Unlock()
 		return task, errors.New(i18n.Text(lang, "worker.taskAlreadyStarted"))
 	}

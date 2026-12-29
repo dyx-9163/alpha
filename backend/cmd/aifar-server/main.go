@@ -126,6 +126,7 @@ func main() {
 	collectorManager.SetAlertEvaluator(alertManager)
 	collectorManager.Start(context.Background())
 	api := httpapi.NewWithRealtime(cfg, db, tasks, events)
+	api.StartRetentionScheduler(context.Background())
 
 	log.Printf("AIFAR listening on %s", cfg.Addr)
 	log.Printf("static=%s resources=%s database=%s", cfg.StaticDir, cfg.ResourceDir, cfg.DatabasePath)

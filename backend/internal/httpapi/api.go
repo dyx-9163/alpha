@@ -19,6 +19,7 @@ import (
 	"aifar-deployment/backend/internal/auditkit"
 	"aifar-deployment/backend/internal/config"
 	"aifar-deployment/backend/internal/i18n"
+	"aifar-deployment/backend/internal/maintenance"
 	"aifar-deployment/backend/internal/rbac"
 	"aifar-deployment/backend/internal/realtime"
 	"aifar-deployment/backend/internal/security"
@@ -32,6 +33,7 @@ import (
 )
 
 type API struct {
+	retention        *maintenance.RetentionController
 	cfg              config.Config
 	store            *store.Store
 	tasks            *worker.Manager
@@ -68,6 +70,9 @@ func NewWithRealtime(cfg config.Config, s *store.Store, tasks *worker.Manager, e
 		auth:            security.NewLoginGuard(cfg.AuthMaxFailures, time.Duration(cfg.AuthLockoutSeconds)*time.Second),
 	}
 	api.runtime = newAIFARRuntimeController(api)
+	api.retention = maintenance.NewRetentionController(s, tasks, cfg.DatabasePath, func() maintenance.RetentionConfig {
+		return maintenance.RetentionConfig{AuditRetentionDays: api.cfg.AuditRetentionDays, TaskRetentionDays: api.cfg.TaskRetentionDays}
+	})
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer, api.securityHeaders, api.limitRequestBody)
 	r.Route("/api/v2", func(r chi.Router) {
@@ -95,7 +100,12 @@ func NewWithRealtime(cfg config.Config, s *store.Store, tasks *worker.Manager, e
 			r.Post("/maintenance/database-backups/{name}/verify", api.requirePermission(rbac.SettingsManage, api.verifyDatabaseBackup))
 			r.Delete("/maintenance/database-backups", api.requirePermission(rbac.SettingsManage, api.deleteDatabaseBackups))
 			r.Post("/maintenance/database-backup/run", api.requirePermission(rbac.SettingsManage, api.runDatabaseBackup))
+			r.Get("/maintenance/retention", api.requirePermission(rbac.SettingsManage, api.getRetention))
+			r.Put("/maintenance/retention", api.requirePermission(rbac.SettingsManage, api.putRetention))
 			r.Post("/maintenance/retention/run", api.requirePermission(rbac.SettingsManage, api.runRetentionCleanup))
+			r.Post("/maintenance/retention/pause", api.requirePermission(rbac.SettingsManage, api.pauseRetention))
+			r.Post("/maintenance/retention/resume", api.requirePermission(rbac.SettingsManage, api.resumeRetention))
+			r.Post("/maintenance/retention/discard", api.requirePermission(rbac.SettingsManage, api.discardRetention))
 			r.Get("/resources", api.listResources)
 			r.Post("/resources/rescan", api.requirePermission(rbac.ResourcesScan, api.rescanResources))
 			r.Get("/servers", api.listServers)

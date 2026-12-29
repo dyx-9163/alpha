@@ -1,8 +1,8 @@
 <template>
   <div class="settings-block">
     <label>{{ t('settings.dataMaintenance') }}</label>
-    <KeyValueGrid :items="maintenanceItems" class="retention-grid" />
-    <div class="retention-actions">
+    <KeyValueGrid :items="maintenanceItems" class="backup-grid" />
+    <div class="backup-toolbar">
       <el-tooltip :content="disabledReason" :disabled="canManage" placement="top">
         <span>
           <el-button :loading="backupRunning" :disabled="!canManage" @click="runDatabaseBackup">
@@ -10,15 +10,7 @@
           </el-button>
         </span>
       </el-tooltip>
-      <el-tooltip :content="disabledReason" :disabled="canManage" placement="top">
-        <span>
-          <el-button type="primary" :loading="retentionRunning" :disabled="!canManage" @click="runRetentionCleanup">
-            {{ t('settings.runRetentionCleanup') }}
-          </el-button>
-        </span>
-      </el-tooltip>
     </div>
-    <span class="subtle-note">{{ t('settings.retentionNote') }}</span>
     <DataTable
       class="backup-table"
       :rows="backups as unknown as Record<string, unknown>[]"
@@ -88,8 +80,6 @@ import KeyValueGrid from './KeyValueGrid.vue'
 
 const props = defineProps<{
   backupDir?: string
-  auditRetentionDays?: number | string
-  taskRetentionDays?: number | string
   canManage: boolean
   disabledReason: string
 }>()
@@ -105,13 +95,10 @@ type DatabaseBackup = {
 const { t } = useI18n()
 const backupRunning = ref(false)
 const backupsLoading = ref(false)
-const retentionRunning = ref(false)
 const backups = ref<DatabaseBackup[]>([])
 
 const maintenanceItems = computed(() => [
-  { key: 'databaseBackupDir', label: t('settings.databaseBackupDir'), value: props.backupDir },
-  { key: 'auditRetentionDays', label: t('settings.auditRetention'), value: formatRetentionDays(props.auditRetentionDays) },
-  { key: 'taskRetentionDays', label: t('settings.taskRetention'), value: formatRetentionDays(props.taskRetentionDays) }
+  { key: 'databaseBackupDir', label: t('settings.databaseBackupDir'), value: props.backupDir }
 ])
 const backupColumns = computed(() => [
   { prop: 'name', label: t('settings.backupName'), width: 280 },
@@ -134,22 +121,6 @@ async function refresh() {
     backups.value = []
   } finally {
     backupsLoading.value = false
-  }
-}
-
-async function runRetentionCleanup() {
-  if (!props.canManage) {
-    ElMessage.warning(props.disabledReason)
-    return
-  }
-  retentionRunning.value = true
-  try {
-    await apiPost('/maintenance/retention/run')
-    ElMessage.success(t('settings.retentionCleanupAccepted'))
-  } catch (err) {
-    ElMessage.error(err instanceof Error ? err.message : t('settings.retentionCleanupFailed'))
-  } finally {
-    retentionRunning.value = false
   }
 }
 
@@ -218,14 +189,6 @@ async function verifyBackup(name: unknown) {
   }
 }
 
-function formatRetentionDays(value: unknown) {
-  const count = Number(value)
-  if (!Number.isFinite(count) || count < 1) {
-    return '-'
-  }
-  return t('settings.days', { count })
-}
-
 function formatBytes(value: unknown) {
   const bytes = Number(value)
   if (!Number.isFinite(bytes) || bytes < 0) {
@@ -271,16 +234,11 @@ defineExpose({ refresh })
   font-weight: 800;
 }
 
-.settings-block .subtle-note {
-  display: block;
-  margin-top: 8px;
-}
-
-.retention-grid {
+.backup-grid {
   grid-template-columns: minmax(150px, 180px) minmax(0, 1fr);
 }
 
-.retention-actions {
+.backup-toolbar {
   margin-top: 12px;
   display: flex;
   flex-wrap: wrap;
@@ -302,7 +260,7 @@ defineExpose({ refresh })
 }
 
 @media (max-width: 720px) {
-  .retention-grid {
+  .backup-grid {
     grid-template-columns: 120px minmax(0, 1fr);
   }
 }

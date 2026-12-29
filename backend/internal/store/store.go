@@ -717,6 +717,19 @@ func (s *Store) CreateTask(t Task) (Task, error) {
 	return t, err
 }
 
+func (s *Store) TaskType(id string) (string, error) {
+	var kind string
+	err := s.db.QueryRow(`select type from tasks where id=?`, id).Scan(&kind)
+	return kind, err
+}
+
+// TaskStatus deliberately avoids loading logs, including for newly queued jobs.
+func (s *Store) TaskStatus(id string) (string, error) {
+	var status string
+	err := s.db.QueryRow(`select status from tasks where id=?`, id).Scan(&status)
+	return status, err
+}
+
 func (s *Store) UpdateTaskStatus(id, status, errText string) error {
 	now := time.Now()
 	errText = logmask.Mask(errText)
