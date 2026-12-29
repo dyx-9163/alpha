@@ -7,6 +7,7 @@ export const aifarFrontendModule: AppFrontendModule = {
   name: 'aifar',
   manifest: aifarFrontendAppForLocale,
   installDialog: AppInstallDialog,
+  installModulesVersion: 'runtime-v2',
   installDialogProps: aifarInstallDialogProps,
   deployDisabledReason: aifarDeployDisabledReason,
   supportsMultiTarget: false

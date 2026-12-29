@@ -144,6 +144,7 @@ export interface AppFrontendModule {
   name: string
   manifest(locale?: string): FrontendAppDefinition
   installDialog?: Component
+  installModulesVersion?: string
   installDialogProps?(locale?: string, context?: AppInstallDialogContext): AppInstallDialogConfig
   deployDisabledReason?(locale: string | undefined, context: AppInstallDialogContext): string
   supportsMultiTarget?: boolean
