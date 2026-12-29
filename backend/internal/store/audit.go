@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"strings"
 	"time"
 
@@ -8,9 +9,17 @@ import (
 )
 
 func (s *Store) AddAudit(actor, action, target, status, message string) error {
+	return insertAudit(s.db, actor, action, target, status, message)
+}
+
+type auditWriter interface {
+	Exec(string, ...any) (sql.Result, error)
+}
+
+func insertAudit(db auditWriter, actor, action, target, status, message string) error {
 	target = logmask.Mask(target)
 	message = logmask.Mask(message)
-	_, err := s.db.Exec(`insert into audit_logs(actor,action,target,status,message,created_at) values(?,?,?,?,?,?)`,
+	_, err := db.Exec(`insert into audit_logs(actor,action,target,status,message,created_at) values(?,?,?,?,?,?)`,
 		actor, action, target, status, message, time.Now())
 	return err
 }

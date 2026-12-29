@@ -49,16 +49,19 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	for _, key := range []string{"language", "deploymentConcurrency"} {
-		if value, ok := req[key]; ok {
-			if key == "deploymentConcurrency" {
-				_ = a.store.SetSetting(key, fmt.Sprintf("%d", store.NormalizeDeploymentConcurrency(fmt.Sprint(value), a.cfg.DeploymentConcurrency)))
-				continue
-			}
-			_ = a.store.SetSetting(key, fmt.Sprint(value))
-		}
+	var patch store.PanelSettingsPatch
+	if value, ok := req["language"]; ok {
+		language := fmt.Sprint(value)
+		patch.Language = &language
 	}
-	a.audit(r, "settings.update", "panel", "success", i18n.Text(lang, "api.settingsUpdated"))
+	if value, ok := req["deploymentConcurrency"]; ok {
+		concurrency := store.NormalizeDeploymentConcurrency(fmt.Sprint(value), a.cfg.DeploymentConcurrency)
+		patch.DeploymentConcurrency = &concurrency
+	}
+	if err := a.store.SavePanelSettings(r.Context(), patch, currentUser(r).Username, i18n.Text(lang, "api.settingsUpdated")); err != nil {
+		writeError(w, http.StatusInternalServerError, "SETTINGS_SAVE_FAILED", i18n.Text(lang, "api.settingsSaveFailed"), nil)
+		return
+	}
 	a.getSettings(w, r)
 }
 
