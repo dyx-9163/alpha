@@ -130,6 +130,7 @@ func NewWithRealtime(cfg config.Config, s *store.Store, tasks *worker.Manager, e
 			r.Get("/servers/{id}/terminal/ws", api.requirePermission(rbac.TerminalConnect, api.serverTerminal))
 			r.Get("/tasks", api.listTasks)
 			r.Get("/tasks/{id}", api.getTask)
+			r.Get("/tasks/{id}/progress", api.taskProgress)
 			r.Get("/tasks/{id}/events", api.taskEvents)
 			r.Post("/tasks/{id}/cancel", api.requirePermission(rbac.TasksManage, api.cancelTask))
 			r.Delete("/tasks/logs", api.requirePermission(rbac.TasksManage, api.clearTaskLogsBatch))

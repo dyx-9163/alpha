@@ -85,26 +85,31 @@ func (s *Store) TableUsage(ctx context.Context, audit, task, extendedAt time.Tim
 	var weights, eligible []float64
 	remaining := u.Pages - u.FreePages - 1
 	var totalWeight float64
+	var sampledBody float64
 	for i := range trees {
 		tree := &trees[i]
 		if err := s.sampleTree(ctx, tree); err != nil {
 			return nil, err
 		}
 		if tree.table == tree.name {
+			sampledBody = 0
 			item := TableUsage{Name: tree.name, Rows: tree.entries}
 			cutoff := cursor.cutoff(tree.name, audit, task)
 			cleanable := slices.Contains(retentionTables, tree.name) && !cutoff.IsZero()
 			fraction := -1.0
 			if tree.partial || cleanable && item.Rows > 0 {
-				n, f, err := s.sampleRowIDs(ctx, cursor, tree.name, cutoff, cleanable)
+				sample, err := s.sampleRowIDs(ctx, cursor, tree.name, cutoff, cleanable)
 				if err != nil {
 					return nil, err
 				}
 				if tree.partial {
-					item.Rows = max(n, item.Rows)
+					item.Rows = max(int64(math.Round(sample.rows)), item.Rows)
+					if sample.payload > 0 {
+						sampledBody = sample.bytes
+					}
 				}
 				if cleanable {
-					fraction = f
+					fraction = sample.expired / max(1, sample.bytes)
 				}
 			} else if cleanable {
 				fraction = 0
@@ -120,6 +125,9 @@ func (s *Store) TableUsage(ctx context.Context, audit, task, extendedAt time.Tim
 		if tree.partial {
 			item.Estimated = true
 			weight := float64(tree.pages) * float64(max(1, item.Rows-tree.entries)) / float64(max(1, tree.entries))
+			if tree.name == tree.table && sampledBody > 0 {
+				weight = max(1, sampledBody/float64(u.PageSize)-float64(tree.pages))
+			}
 			weights[j] += weight
 			totalWeight += weight
 		}
@@ -148,60 +156,87 @@ func (s *Store) TableUsage(ctx context.Context, audit, task, extendedAt time.Tim
 	return result, nil
 }
 
-// Probe at most 16 windows of 32 rowids. Use the same timestamps and
-// eligibility predicates as actual cleanup. Only the fixed retention list
-// enters retentionWindowQuery. Other identifiers come from sqlite_schema.
-func (s *Store) sampleRowIDs(ctx context.Context, c RetentionCursor, table string, cutoff time.Time, cleanable bool) (int64, float64, error) {
+type usageSample struct {
+	rows, bytes, payload, expired float64
+}
+
+// Partition the rowid space into disjoint strata, sampling their centers.
+// The first and last 16 rows represent only themselves. Otherwise a handful
+// of recent records at either end can be mistaken for 1/16 of a large table.
+func (s *Store) sampleRowIDs(ctx context.Context, c RetentionCursor, table string, cutoff time.Time, cleanable bool) (usageSample, error) {
+	var sample usageSample
 	quoted := `"` + strings.ReplaceAll(table, `"`, `""`) + `"`
 	c.Max = map[string]int64{"tasks": c.Max["tasks"]}
 	var low, high int64
 	if err := s.db.QueryRowContext(ctx, "select (select coalesce(min(rowid),0) from "+quoted+"),(select coalesce(max(rowid),0) from "+quoted+")").Scan(&low, &high); err != nil {
-		return 0, 0, err
+		return sample, err
 	}
 	span := high - low + 1
 	if span <= 0 {
-		return 0, 0, nil
+		return sample, nil
 	}
-	var seen, expired, slots int64
-	windows := min(int64(16), (span-1)/32+1)
-	for i := int64(0); i < windows; i++ {
-		width := min(int64(32), span-slots)
-		start := low + slots
-		if span > 512 {
-			start = low + int64(float64(span-width)*float64(i)/float64(windows-1))
+	sizeColumn := ""
+	if cleanable {
+		// SQLite can determine octet_length from a stored record header.
+		switch table {
+		case "task_logs", "audit_logs", "alert_events":
+			sizeColumn = ", coalesce(octet_length(r.message),0)"
+		case "status_snapshot_history":
+			sizeColumn = ", coalesce(octet_length(r.payload),0)"
 		}
-		slots += width
+	}
+	const widthMax = int64(16)
+	windows := min(int64(32), (span-1)/widthMax+1)
+	next := low
+	for i := int64(0); i < windows; i++ {
+		stratum := min(widthMax, high-next+1)
+		if span > windows*widthMax && i > 0 && i < windows-1 {
+			stratum = (high - next + 1 - widthMax) / (windows - 1 - i)
+		}
+		width := min(widthMax, stratum)
+		start := next + (stratum-width)/2
+		next += stratum
+		weight := float64(stratum) / float64(width)
 		c.After = start - 1
 		c.Max[table] = start + width - 1
 		query := "select rowid,null,0 from " + quoted + " where rowid>? and rowid<=? limit ?"
 		args := []any{c.After, c.Max[table], width}
 		if cleanable {
-			query, args = c.retentionWindowQuery(table, int(width))
+			query, args = c.retentionSampleQuery(table, int(width), sizeColumn)
 		}
 		rows, err := s.db.QueryContext(ctx, query, args...)
 		if err != nil {
-			return 0, 0, err
+			return sample, err
 		}
 		for rows.Next() {
 			kind := ""
 			if cleanable {
 				kind = table
 			}
-			stamp, ok, err := c.scanCandidate(rows, kind)
+			var body int64
+			var payload *int64
+			if sizeColumn != "" {
+				payload = &body
+			}
+			stamp, ok, err := c.scanCandidate(rows, kind, payload)
 			if err != nil {
 				rows.Close()
-				return 0, 0, err
+				return sample, err
 			}
-			seen++
+			// Include a fixed allowance for IDs, timestamps and record header.
+			rowBytes := (96 + float64(body)) * weight
+			sample.rows += weight
+			sample.bytes += rowBytes
+			sample.payload += float64(body) * weight
 			if ok && retentionExpired(stamp, cutoff) {
-				expired++
+				sample.expired += rowBytes
 			}
 		}
 		if err := rows.Err(); err != nil {
 			rows.Close()
-			return 0, 0, err
+			return sample, err
 		}
 		rows.Close()
 	}
-	return int64(math.Round(float64(span) * float64(seen) / float64(slots))), float64(expired) / float64(max(1, seen)), nil
+	return sample, nil
 }

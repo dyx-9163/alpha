@@ -189,6 +189,10 @@ func (c RetentionCursor) cutoff(table string, audit, task time.Time) time.Time {
 }
 
 func (c *RetentionCursor) retentionWindowQuery(table string, limit int) (string, []any) {
+	return c.retentionSampleQuery(table, limit, "")
+}
+
+func (c *RetentionCursor) retentionSampleQuery(table string, limit int, sizeColumn string) (string, []any) {
 	// Keep eligibility OUT of WHERE so even a table with no expired rows is
 	// read in bounded windows. LEFT JOIN does a primary-key lookup per child.
 	const terminal = ` in ('success','failed','cancelled','timeout')`
@@ -197,11 +201,11 @@ func (c *RetentionCursor) retentionWindowQuery(table string, limit int) (string,
 	const safeTask = `t.status` + terminal + ` and case when t.interrupted_by_restart=1 then
         not exists(select 1 from operation_locks l where l.owner_task_id=t.id and l.status='active')
         else 1 end`
-	query := `select r.rowid, r.created_at, 1 from ` + table + ` r`
+	query := `select r.rowid, r.created_at, 1` + sizeColumn + ` from ` + table + ` r`
 	args := []any{}
 	switch table {
 	case "task_logs", "task_steps", "task_targets":
-		query = `select r.rowid, t.finished_at, coalesce(` + safeTask + `,0)
+		query = `select r.rowid, t.finished_at, coalesce(` + safeTask + `,0)` + sizeColumn + `
 			from ` + table + ` r left join tasks t on t.id=r.task_id and t.rowid<=?`
 		args = append(args, c.Max["tasks"])
 	case "alerts":
@@ -228,12 +232,16 @@ func (c *RetentionCursor) retentionWindowQuery(table string, limit int) (string,
 	return query, append(args, c.After, c.Max[table], limit)
 }
 
-func (c *RetentionCursor) scanCandidate(rows *sql.Rows, table string) (any, bool, error) {
+func (c *RetentionCursor) scanCandidate(rows *sql.Rows, table string, payload *int64) (any, bool, error) {
 	var stamp, mute any
 	var eligible bool
 	if table == "alerts" {
 		err := rows.Scan(&c.After, &stamp, &eligible, &mute)
 		return stamp, eligible && (mute == nil || retentionExpired(mute, c.ExtendedAt)), err
+	}
+	if payload != nil {
+		err := rows.Scan(&c.After, &stamp, &eligible, payload)
+		return stamp, eligible, err
 	}
 	err := rows.Scan(&c.After, &stamp, &eligible)
 	return stamp, eligible, err
@@ -250,7 +258,7 @@ func (c *RetentionCursor) cleanRetentionWindow(ctx context.Context, tx *sql.Tx, 
 	ids := make([]any, 0, limit)
 	n := 0
 	for rows.Next() {
-		stamp, eligible, err := c.scanCandidate(rows, table)
+		stamp, eligible, err := c.scanCandidate(rows, table, nil)
 		if err != nil {
 			return err
 		}

@@ -44,16 +44,16 @@ func (s RetentionState) step() int {
 }
 
 type throttle struct {
-	limit, slow      int
-	nextDiskCheck    time.Time
-	cost, wait       time.Duration
-	reason           string
-	slowAPI          bool
-	interactive      bool
-	recoverUntil     time.Time
-	sample           store.RetentionTiming
-	since            time.Time
-	removed, scanned int64
+	limit, slow, busy int
+	nextDiskCheck     time.Time
+	cost, wait        time.Duration
+	reason            string
+	slowAPI           bool
+	interactive       bool
+	recoverUntil      time.Time
+	sample            store.RetentionTiming
+	since             time.Time
+	removed, scanned  int64
 }
 
 // Measure the entire batch including any wait for Panel's single connection.
@@ -152,13 +152,25 @@ func (c *RetentionController) batch(ctx context.Context, s *RetentionState, t *t
 			return string(b), e
 		}, &t.sample)
 		if err == nil {
+			t.busy = 0
 			*s = next
 			return nil
 		}
 		if ctx.Err() != nil {
 			return errors.New(i18n.Text(lang, "retention.manual"))
 		}
-		if batchCtx.Err() == context.DeadlineExceeded {
+		if store.IsSQLiteBusy(err) {
+			// A rejected batch committed neither its rows nor its checkpoint.
+			// Yield the controller and connection between bounded retries.
+			t.busy++
+			if t.busy < 3 && batchCtx.Err() == nil {
+				t.limit = max(1, t.limit/2)
+				t.wait = time.Duration(t.busy) * 100 * time.Millisecond
+				t.reason = "database"
+				return nil
+			}
+			s.Reason = "busy"
+		} else if batchCtx.Err() == context.DeadlineExceeded {
 			s.Reason = "busy"
 			if !c.now().Before(deadline) {
 				s.Reason = "window"

@@ -47,3 +47,42 @@ func TestTableUsageBoundedAndReadOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestUsageWeightsBoundariesAndPayloadBytes(t *testing.T) {
+	s := retentionTestStore(t)
+	now := time.Now().UTC()
+	old := now.AddDate(-1, 0, 0)
+	// Tiny, recent rows on both edges used to represent two entire windows.
+	retentionExec(t, s, `with recursive seq(n) as (values(1) union all select n+1 from seq where n<8192)
+		insert into audit_logs(action,status,message,created_at)
+		select 'test','success',case when n<=40 or n>8152 then 'recent' else zeroblob(2048) end,
+		case when n<=40 or n>8152 then ? else ? end from seq`, now, old)
+	cutoff := now.AddDate(0, 0, -180)
+	check := func(lo, hi float64) {
+		t.Helper()
+		u, err := s.TableUsage(t.Context(), cutoff, cutoff, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range u {
+			if v.Name != "audit_logs" {
+				continue
+			}
+			if !v.Estimated || v.EligibleBytes == nil || v.Rows != 8192 {
+				t.Fatal(v)
+			}
+			fraction := float64(*v.EligibleBytes) / float64(v.Bytes)
+			if fraction < lo || fraction > hi {
+				t.Fatalf("unexpected eligible fraction %.5f", fraction)
+			}
+			return
+		}
+		t.Fatal("missing audit_logs")
+	}
+	check(.99, 1)
+	// Equal numbers of recent large and expired small messages must not
+	// produce a 50% byte estimate.
+	retentionExec(t, s, `update audit_logs set created_at=case when id%2=0 then ? else ? end,
+		message=case when id%2=0 then zeroblob(2048) else 'old' end`, now, old)
+	check(.01, .08)
+}

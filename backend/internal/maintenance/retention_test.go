@@ -2,6 +2,7 @@ package maintenance
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"sync/atomic"
@@ -282,6 +283,49 @@ func TestRetentionBackupConflictAndQueueCancellation(t *testing.T) {
 	}
 	if _, err = c.Start("owner", "zh", false); !errors.Is(err, ErrRetentionBusy) {
 		t.Fatalf("overwrote paused task: %v", err)
+	}
+}
+
+func TestRetentionBusyCommitRetriesSameWindow(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "retry.db")
+	db, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err = db.AddAudit("tester", "probe", "lab", "success", "keep until commit"); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	tx, err := reader.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var n int
+	if err = tx.QueryRow("select count(*) from audit_logs").Scan(&n); err != nil || n != 1 {
+		t.Fatal(err, n)
+	}
+	c := NewRetentionController(db, worker.NewManagerWithConcurrency(db, 1), path, func() RetentionConfig { return RetentionConfig{180, 90} })
+	p, err := c.Policy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := RetentionState{Status: "running", RunPolicy: p, AuditCutoff: time.Now().Add(time.Hour)}
+	limiter := throttle{limit: 100}
+	until := time.Now().Add(time.Minute)
+	if err = c.batch(t.Context(), &s, &limiter, until, "en"); err != nil || limiter.busy != 1 || limiter.wait <= 0 || s.Scanned != 0 || len(s.Deleted) != 0 {
+		t.Fatalf("unexpected progress on busy commit: %+v %+v %v", s, limiter, err)
+	}
+	if err = tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if err = c.batch(t.Context(), &s, &limiter, until, "en"); err != nil || s.Deleted["audit_logs"] != 1 || s.Status != "success" || limiter.busy != 0 {
+		t.Fatalf("retry failed: %+v %v", s, err)
 	}
 }
 

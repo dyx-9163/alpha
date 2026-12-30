@@ -36,6 +36,17 @@ func (a *API) getTask(w http.ResponseWriter, r *http.Request) {
 	respond(w, map[string]any{"task": decorateTask(task), "logs": logs, "targets": targets, "steps": steps}, nil)
 }
 
+// Realtime notifications and polling need no log messages or target list.
+func (a *API) taskProgress(w http.ResponseWriter, r *http.Request) {
+	task, err := a.store.TaskSummary(chi.URLParam(r, "id"))
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	steps, err := a.store.ListTaskSteps(task.ID)
+	respond(w, map[string]any{"task": decorateTask(task), "steps": steps}, err)
+}
+
 func decorateTasks(tasks []store.Task) []store.Task {
 	out := make([]store.Task, 0, len(tasks))
 	for _, task := range tasks {
@@ -140,7 +151,7 @@ func (a *API) deleteTasks(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) canDeleteTasks(w http.ResponseWriter, r *http.Request, ids []string) bool {
 	for _, id := range ids {
-		task, _, err := a.store.GetTask(id)
+		task, err := a.store.TaskSummary(id)
 		if err != nil {
 			if store.IsNotFound(err) {
 				continue
@@ -158,7 +169,7 @@ func (a *API) canDeleteTasks(w http.ResponseWriter, r *http.Request, ids []strin
 
 func (a *API) clearTaskLogs(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	if _, _, err := a.store.GetTask(id); err != nil {
+	if _, err := a.store.TaskSummary(id); err != nil {
 		respond(w, nil, err)
 		return
 	}
@@ -180,7 +191,7 @@ func (a *API) clearTaskLogsBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, id := range ids {
-		if _, _, err := a.store.GetTask(id); err != nil {
+		if _, err := a.store.TaskSummary(id); err != nil {
 			respond(w, nil, err)
 			return
 		}

@@ -45,6 +45,7 @@ describe('task progress polling modes', () => {
     store.track('task-1', 'normal task')
     await vi.runAllTicks()
 
+    expect(apiGetMock).toHaveBeenCalledWith('/tasks/task-1/progress')
     expect(apiGetMock).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(1200)
     expect(apiGetMock).toHaveBeenCalledTimes(2)

@@ -187,6 +187,8 @@ func (s *Store) migrate() error {
 			id integer primary key autoincrement, task_id text not null, target text not null default '', level text not null,
 			message text not null, created_at datetime not null
 		)`,
+		// SQLite stores the INTEGER PRIMARY KEY (id) as the index tiebreaker.
+		`create index if not exists task_logs_by_task on task_logs(task_id)`,
 		`create table if not exists task_targets (
 			id integer primary key autoincrement, task_id text not null, target text not null,
 			status text not null, error text, created_at datetime not null,
@@ -879,19 +881,27 @@ func (s *Store) UpsertTaskStep(taskID, target, name, title string, order int, st
 }
 
 func (s *Store) GetTask(id string) (Task, []TaskLog, error) {
+	t, err := s.TaskSummary(id)
+	if err != nil {
+		return t, nil, err
+	}
+	logs, err := s.TaskLogs(id)
+	return t, logs, err
+}
+
+func (s *Store) TaskSummary(id string) (Task, error) {
 	var t Task
 	var startedAt, finishedAt sql.NullTime
 	var leaseExpiresAt sql.NullTime
 	err := s.db.QueryRow(`select id,type,target,status,created_by,error,coalesce(lease_owner,''),lease_expires_at,coalesce(attempt,0),coalesce(idempotency_key,''),coalesce(correlation_id,''),created_at,started_at,finished_at from tasks where id=?`, id).
 		Scan(&t.ID, &t.Type, &t.Target, &t.Status, &t.CreatedBy, &t.Error, &t.LeaseOwner, &leaseExpiresAt, &t.Attempt, &t.IdempotencyKey, &t.CorrelationID, &t.CreatedAt, &startedAt, &finishedAt)
 	if err != nil {
-		return t, nil, err
+		return t, err
 	}
 	t.LeaseExpiresAt = nullTime(leaseExpiresAt)
 	t.StartedAt = nullTime(startedAt)
 	t.FinishedAt = nullTime(finishedAt)
-	logs, err := s.TaskLogs(id)
-	return t, logs, err
+	return t, nil
 }
 
 func (s *Store) ListTaskTargets(taskID string) ([]TaskTarget, error) {

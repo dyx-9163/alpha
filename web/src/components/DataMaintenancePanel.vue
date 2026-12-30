@@ -155,7 +155,7 @@ async function previewLight() {
 async function followLight(id: string) {
   if (closed || !props.canManage || lightTask.value !== id) return
   try {
-    const { task } = await apiGet<{ task: { status: string } }>(`/tasks/${encodeURIComponent(id)}`)
+    const { task } = await apiGet<{ task: { status: string } }>(`/tasks/${encodeURIComponent(id)}/progress`)
     if (closed || lightTask.value !== id) return
     if (task.status === 'running' || task.status === 'pending') {
       timer = window.setTimeout(() => void followLight(id), 2500)

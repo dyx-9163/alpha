@@ -115,7 +115,7 @@ export const useTaskProgressStore = defineStore('taskProgress', {
         return
       }
       try {
-        const detail = await apiGet<TaskDetail>(`/tasks/${encodeURIComponent(id)}`)
+        const detail = await apiGet<TaskDetail>(`/tasks/${encodeURIComponent(id)}/progress`)
         this.applyTaskDetail(id, detail)
       } catch (err) {
         const item = this.items.find((entry) => entry.id === id)

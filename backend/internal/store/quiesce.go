@@ -8,6 +8,9 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // Keep the same *sql.DB for all callers. With MaxOpenConns(1), reserving
@@ -26,7 +29,7 @@ type storeConnector struct {
 
 func openWritablePool(path string) (*sql.DB, *storeConnector, error) {
 	db, err := sql.Open("sqlite", path)
-	if err != nil || path == "" || path == ":memory:" || strings.HasPrefix(path, "file:") || strings.Contains(path, "?") {
+	if err != nil {
 		return db, nil, err
 	}
 	// Use the registered driver (including its hooks), without opening a
@@ -34,6 +37,10 @@ func openWritablePool(path string) (*sql.DB, *storeConnector, error) {
 	d := db.Driver()
 	if err := db.Close(); err != nil {
 		return nil, nil, err
+	}
+	if path == "" || path == ":memory:" || strings.HasPrefix(path, "file:") || strings.Contains(path, "?") {
+		// Still protect transactions, but never offer an offline file swap.
+		return sql.OpenDB(&storeConnector{driver: d, dsn: path}), nil, nil
 	}
 	dsn, err := sqliteFileDSN(path, "rw")
 	if err != nil {
@@ -67,11 +74,17 @@ func (c *storeConnector) Connect(ctx context.Context) (driver.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	if sqlite, ok := conn.(sqliteConnection); ok {
-		return &storeConnection{sqliteConnection: sqlite}, nil
+	sqlite, ok := conn.(sqliteConnection)
+	if !ok {
+		_ = conn.Close()
+		return nil, errors.New("SQLite connection lacks required session controls")
 	}
-	// Never fall back to losing a driver's optional context methods.
-	return conn, nil
+	// Retry short external read locks in SQLite, without replaying writes.
+	if _, err := sqlite.ExecContext(ctx, "pragma busy_timeout=100", nil); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return &storeConnection{sqliteConnection: sqlite}, nil
 }
 
 // Close is called by sql.DB.Close. A caller could be waiting directly
@@ -106,7 +119,60 @@ type sqliteConnection interface {
 
 type storeConnection struct {
 	sqliteConnection
-	notify chan error
+	notify  chan error
+	discard bool
+}
+
+// SQLite can leave a transaction open after COMMIT returns SQLITE_BUSY.
+// database/sql finalizes its Tx even on error, so a deferred sql.Tx.Rollback
+// cannot clean up the underlying connection. End it before pool reuse.
+type storeTx struct {
+	driver.Tx
+	conn *storeConnection
+}
+
+func (c *storeConnection) Begin() (driver.Tx, error) {
+	return c.BeginTx(context.Background(), driver.TxOptions{})
+}
+
+func (c *storeConnection) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	tx, err := c.sqliteConnection.BeginTx(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	return &storeTx{Tx: tx, conn: c}, nil
+}
+
+func (t *storeTx) Commit() error {
+	if err := t.Tx.Commit(); err != nil {
+		return errors.Join(err, t.Rollback())
+	}
+	return nil
+}
+
+func (t *storeTx) Rollback() error {
+	err := t.Tx.Rollback()
+	if err != nil {
+		t.conn.discard = true
+	}
+	return err
+}
+
+func (c *storeConnection) IsValid() bool {
+	return !c.discard && c.sqliteConnection.IsValid()
+}
+
+func (c *storeConnection) ResetSession(ctx context.Context) error {
+	if c.discard {
+		return driver.ErrBadConn
+	}
+	return c.sqliteConnection.ResetSession(ctx)
+}
+
+// Match extended busy codes too, without relying on driver message text.
+func IsSQLiteBusy(err error) bool {
+	var e *sqlite.Error
+	return errors.As(err, &e) && e.Code()&0xff == sqlite3.SQLITE_BUSY
 }
 
 func (c *storeConnection) Close() error {
