@@ -10,7 +10,23 @@
           </el-button>
         </span>
       </el-tooltip>
+      <el-button type="primary" plain :loading="estimating" :disabled="!canManage || backupRunning || !!lightTask" @click="previewLight">
+        {{ t('settings.lightBackup') }}
+      </el-button>
     </div>
+    <div v-if="canManage && light" class="light-preview">
+      <KeyValueGrid :items="lightItems" />
+      <p>{{ t('settings.lightScope', { audit: light.auditDays, tasks: light.taskDays }) }}</p>
+      <p>{{ t('settings.lightNotice') }}</p>
+      <el-alert v-if="light.freeBytes < light.requiredBytes" type="warning" :closable="false" :title="t('settings.lightLow')" />
+      <div class="backup-toolbar">
+        <el-button type="primary" :loading="backupRunning" :disabled="estimating || light.freeBytes < light.requiredBytes" @click="createLight">
+          {{ t('settings.lightConfirm') }}
+        </el-button>
+        <el-button :disabled="backupRunning" @click="light = undefined">{{ t('common.cancel') }}</el-button>
+      </div>
+    </div>
+    <p v-if="lightTask && canManage" role="status">{{ t('settings.lightRunning', { id: lightTask }) }}</p>
     <DataTable
       class="backup-table"
       :rows="backups as unknown as Record<string, unknown>[]"
@@ -70,7 +86,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { apiDelete, apiDownload, apiGet, apiPost } from '../api/client'
 import { useI18n } from '../i18n'
@@ -94,6 +110,87 @@ type DatabaseBackup = {
 
 const { t } = useI18n()
 const backupRunning = ref(false)
+type LightPlan = {
+  auditDays: number
+  taskDays: number
+  estimatedBytes: number
+  requiredBytes: number
+  freeBytes: number
+}
+const lightURL = '/maintenance/database-backup/light'
+const estimating = ref(false)
+const light = ref<LightPlan>()
+const lightTask = ref('')
+const lightItems = computed(() => [
+  { key: 'estimate', label: t('settings.lightEstimate'), value: formatBytes(light.value?.estimatedBytes) },
+  { key: 'needed', label: t('settings.lightRequired'), value: formatBytes(light.value?.requiredBytes) },
+  { key: 'free', label: t('settings.lightFree'), value: formatBytes(light.value?.freeBytes) }
+])
+let timer: number | undefined
+let closed = false
+function stopPolling() {
+  window.clearTimeout(timer)
+  light.value = undefined
+  lightTask.value = ''
+}
+onUnmounted(() => { closed = true; stopPolling() })
+watch(() => props.canManage, allowed => {
+  if (!allowed) stopPolling()
+})
+
+async function previewLight() {
+  if (!props.canManage || estimating.value || lightTask.value) return
+  light.value = undefined
+  estimating.value = true
+  try {
+    const plan = await apiGet<LightPlan>(lightURL)
+    if (!closed && props.canManage) light.value = plan
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : t('settings.lightFailed'))
+  } finally {
+    estimating.value = false
+  }
+}
+
+async function followLight(id: string) {
+  if (closed || !props.canManage || lightTask.value !== id) return
+  try {
+    const { task } = await apiGet<{ task: { status: string } }>(`/tasks/${encodeURIComponent(id)}`)
+    if (closed || lightTask.value !== id) return
+    if (task.status === 'running' || task.status === 'pending') {
+      timer = window.setTimeout(() => void followLight(id), 2500)
+      return
+    }
+    stopPolling()
+    if (task.status === 'success') {
+      ElMessage.success(t('settings.lightDone'))
+      await refresh()
+    } else ElMessage.error(t('settings.lightFailed'))
+  } catch {
+    stopPolling()
+    if (!closed) ElMessage.warning(t('settings.lightTrack', { id }))
+  }
+}
+
+async function createLight() {
+  const plan = light.value
+  if (!props.canManage || !plan || backupRunning.value || estimating.value || plan.freeBytes < plan.requiredBytes) return
+  backupRunning.value = true
+  try {
+    const query = new URLSearchParams({ confirm: 'true', auditDays: String(plan.auditDays), taskDays: String(plan.taskDays) })
+    const { taskId } = await apiPost<{ taskId: string }>(`${lightURL}?${query}`)
+    if (!closed && props.canManage) {
+      lightTask.value = taskId
+      timer = window.setTimeout(() => void followLight(taskId), 1500)
+    }
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : t('settings.lightFailed'))
+  } finally {
+    light.value = undefined
+    backupRunning.value = false
+  }
+}
+
 const backupsLoading = ref(false)
 const backups = ref<DatabaseBackup[]>([])
 
@@ -200,6 +297,7 @@ function formatBytes(value: unknown) {
   if (bytes < 1024 * 1024) {
     return `${(bytes / 1024).toFixed(1)} KiB`
   }
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GiB`
   return `${(bytes / 1024 / 1024).toFixed(1)} MiB`
 }
 
@@ -243,6 +341,17 @@ defineExpose({ refresh })
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.light-preview {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--aifar-border-soft);
+  border-radius: var(--aifar-radius-md);
+}
+.light-preview p {
+  margin: 8px 0;
+  line-height: 20px;
 }
 
 .backup-table {

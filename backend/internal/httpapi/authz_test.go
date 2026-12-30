@@ -606,7 +606,7 @@ func TestRetentionCleanupStartsTask(t *testing.T) {
 	if taskID == "" {
 		t.Fatalf("expected taskId in response: %+v", body)
 	}
-	waitForTaskStatus(t, db, taskID, "success")
+	waitForMaintenanceSuccess(t, api, taskID)
 	assertAuditExists(t, db, "maintenance.retention.run", "running", "owner", "control-plane")
 	for _, table := range []string{"status_snapshot_history", "alert_events"} {
 		var count, recent int

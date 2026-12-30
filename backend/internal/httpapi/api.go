@@ -103,6 +103,8 @@ func NewWithRealtime(cfg config.Config, s *store.Store, tasks *worker.Manager, e
 			r.Post("/maintenance/database-backups/{name}/verify", api.requirePermission(rbac.SettingsManage, api.verifyDatabaseBackup))
 			r.Delete("/maintenance/database-backups", api.requirePermission(rbac.SettingsManage, api.deleteDatabaseBackups))
 			r.Post("/maintenance/database-backup/run", api.requirePermission(rbac.SettingsManage, api.runDatabaseBackup))
+			r.Get("/maintenance/database-backup/light", api.requirePermission(rbac.SettingsManage, api.previewLightBackup))
+			r.Post("/maintenance/database-backup/light", api.requirePermission(rbac.SettingsManage, api.runLightBackup))
 			r.Get("/maintenance/retention", api.requirePermission(rbac.SettingsManage, api.getRetention))
 			r.Get("/maintenance/space", api.requirePermission(rbac.SettingsManage, api.getSpace))
 			r.Get("/maintenance/space/tables", api.requirePermission(rbac.SettingsManage, api.getTableUsage))

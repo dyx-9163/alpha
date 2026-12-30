@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"mime"
 	"net/http"
@@ -167,12 +168,39 @@ func (a *API) deleteDatabaseBackups(w http.ResponseWriter, r *http.Request) {
 	respond(w, map[string]any{"deleted": deleted, "names": deletedNames}, err)
 }
 
+func (a *API) previewLightBackup(w http.ResponseWriter, r *http.Request) {
+	plan, err := a.space.LightPreview(r.Context())
+	if err != nil {
+		writeError(w, 409, "LIGHT_PREVIEW_FAILED", i18n.Text(languageFromRequest(r), "maintenance.lightPreviewFailed"), nil)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, plan)
+}
+
+func (a *API) runLightBackup(w http.ResponseWriter, r *http.Request) {
+	p, err := a.retention.Policy()
+	q := r.URL.Query()
+	if err != nil || q.Get("auditDays") != strconv.Itoa(p.AuditDays) || q.Get("taskDays") != strconv.Itoa(p.TaskDays) || q.Get("confirm") != "true" {
+		writeError(w, 409, "LIGHT_POLICY_CHANGED", i18n.Text(languageFromRequest(r), "maintenance.lightPreviewFailed"), nil)
+		return
+	}
+	a.submitDatabaseBackup(w, r, &p)
+}
+
 func (a *API) runDatabaseBackup(w http.ResponseWriter, r *http.Request) {
+	a.submitDatabaseBackup(w, r, nil)
+}
+
+func (a *API) submitDatabaseBackup(w http.ResponseWriter, r *http.Request, light *maintenance.RetentionPolicy) {
 	lang := languageFromRequest(r)
 	target := "control-plane"
 	service := a.maintenanceService()
 	actor := currentUser(r).Username
 	taskType := "maintenance.database.backup"
+	if light != nil {
+		taskType += ".light"
+	}
 	task, err := a.retention.CreateBackupTask(store.Task{Type: taskType, Target: target, Status: "pending", CreatedBy: actor})
 	if err != nil {
 		writeRetentionError(w, r, err)
@@ -195,7 +223,29 @@ func (a *API) runDatabaseBackup(w http.ResponseWriter, r *http.Request) {
 		log.FinishStep(target, "prepare-backup", "success", "")
 
 		log.StartStep(target, "backup-database", i18n.Text(lang, "maintenance.backupDatabaseStep"), 2)
-		backup, err := service.BackupDatabase(a.cfg.DatabaseBackupDir, time.Now())
+		var backup maintenance.DatabaseBackup
+		var err error
+		if light == nil {
+			backup, err = service.BackupDatabase(a.cfg.DatabaseBackupDir, time.Now())
+		} else {
+			log.Info(i18n.Text(lang, "maintenance.lightScope"), light.AuditDays, light.TaskDays)
+			var estimate maintenance.LightEstimate
+			estimate, err = a.space.LightPreview(ctx)
+			if err == nil && (estimate.AuditDays != light.AuditDays || estimate.TaskDays != light.TaskDays) {
+				err = maintenance.ErrRetentionPolicy
+			}
+			if err == nil {
+				backup, err = maintenance.CreateLight(ctx, a.store, a.cfg.DatabaseBackupDir, estimate, time.Now())
+			}
+			switch {
+			case errors.Is(err, maintenance.ErrLightSpace):
+				err = errors.New(i18n.Text(lang, "maintenance.lightSpace"))
+			case errors.Is(err, maintenance.ErrRetentionPolicy):
+				err = errors.New(i18n.Text(lang, "maintenance.lightPreviewFailed"))
+			case err != nil && ctx.Err() == nil:
+				err = errors.New(i18n.Text(lang, "maintenance.lightFailed"))
+			}
+		}
 		if err != nil {
 			log.FinishStep(target, "backup-database", "failed", err.Error())
 			log.FinishTarget(target, "failed", err.Error())
@@ -211,7 +261,11 @@ func (a *API) runDatabaseBackup(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if err == nil {
-		a.audit(r, taskType, target, "running", i18n.Text(lang, "api.databaseBackupStarted"))
+		if light != nil {
+			a.audit(r, taskType, target, "running", fmt.Sprintf(i18n.Text(lang, "maintenance.lightScope"), light.AuditDays, light.TaskDays))
+		} else {
+			a.audit(r, taskType, target, "running", i18n.Text(lang, "api.databaseBackupStarted"))
+		}
 	} else {
 		_ = a.store.UpdateTaskStatus(task.ID, "failed", err.Error())
 	}

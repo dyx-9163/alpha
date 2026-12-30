@@ -59,6 +59,27 @@ func retentionHTTP(t *testing.T, api *API, token, method, path, body string, wan
 	return result
 }
 
+// Maintenance can include multiple throttled commits. Poll only the status
+// column instead of repeatedly reconstructing the task and its logs.
+func waitForMaintenanceSuccess(t *testing.T, api *API, id string) {
+	t.Helper()
+	until := time.Now().Add(25 * time.Second)
+	for {
+		status, err := api.store.TaskStatus(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status == "success" {
+			return
+		}
+		if (status != "pending" && status != "running") || time.Now().After(until) {
+			api.tasks.Cancel(id)
+			t.Fatalf("maintenance task %s ended unexpectedly or timed out: %s", id, status)
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+}
+
 func TestRetentionHTTPRequiresSettingsManage(t *testing.T) {
 	api, db, secret := newAuthzTestAPI(t)
 	for _, role := range []string{"operator", "viewer"} {
@@ -185,6 +206,7 @@ func TestRetentionHTTPManualPauseResume(t *testing.T) {
 	post("resume", http.StatusConflict)
 	post("discard", http.StatusConflict)
 	retentionHTTP(t, api, token, http.MethodPost, "/api/v2/maintenance/database-backup/run", "", http.StatusConflict)
+	retentionHTTP(t, api, token, http.MethodPost, "/api/v2/maintenance/database-backup/light?confirm=true&auditDays=45&taskDays=7", "", http.StatusConflict)
 	paused := post("pause", http.StatusOK).State
 	if paused.TaskID != run.TaskID || paused.Status != "paused" || paused.Reason != "manual" || paused.Deleted["status_snapshot_history"] <= 0 || paused.Deleted["status_snapshot_history"] >= expired {
 		t.Fatalf("unexpected checkpoint: %+v", paused)
