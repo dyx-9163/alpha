@@ -212,8 +212,27 @@ func Release(path, backupDir, id string, available func() (uint64, error)) (Reco
 		return r, err
 	}
 	op.Retained = false
-	if b, e := available(); e == nil && b > r.FreeBefore {
-		op.ReleasedBytes = int64(b - r.FreeBefore)
+	// Persist the unlink before waiting for filesystem accounting. A crash
+	// during sampling must not leave the old file marked as retained.
+	if err := r.save(path); err != nil {
+		return r, err
+	}
+	op.ReleasedBytes = netFreeGain(r.FreeBefore, available, time.Sleep)
+	if op.ReleasedBytes == 0 {
+		return r, nil
 	}
 	return r, r.save(path)
+}
+
+// XFS can return the pre-unlink free space for several statfs calls. Keep
+// the wait bounded even when an archive, shared extents or other writers
+// leave no net gain. Only report measured space, never the logical file size.
+func netFreeGain(before uint64, available func() (uint64, error), sleep func(time.Duration)) int64 {
+	for _, delay := range [...]time.Duration{10, 30, 90, 270} {
+		sleep(delay * time.Millisecond)
+		if free, err := available(); err == nil && free > before {
+			return int64(free - before)
+		}
+	}
+	return 0
 }

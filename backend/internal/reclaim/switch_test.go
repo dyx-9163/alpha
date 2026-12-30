@@ -121,7 +121,17 @@ func TestReclaimRunRecoverRelease(t *testing.T) {
 			if !switchRecord(t, path, "success").Operation.Retained || switchDigest(t, path) != changed {
 				t.Fatal("recovery reverted a committed write")
 			}
-			available := func() (uint64, error) { return req.FreeBefore + 4321, nil }
+			samples := 0
+			available := func() (uint64, error) {
+				if switchRecord(t, path, "success").Operation.Retained {
+					t.Fatal("sampling before release was durable")
+				}
+				samples++
+				if samples == 1 {
+					return req.FreeBefore - 1, nil
+				}
+				return req.FreeBefore + 4321, nil
+			}
 			if _, err := Release(path, req.BackupDir, otherSwitchID, available); !errors.Is(err, ErrConflict) {
 				t.Fatal("released using another operation ID", err)
 			}
@@ -130,7 +140,8 @@ func TestReclaimRunRecoverRelease(t *testing.T) {
 			}
 			released, err := Release(path, req.BackupDir, switchID, available)
 			switchMust(t, err)
-			if released.Operation.Retained || released.Operation.ReleasedBytes != 4321 || switchRecord(t, path, "success").Operation.Retained {
+			saved := switchRecord(t, path, "success").Operation
+			if samples != 2 || released.Operation.Retained || released.Operation.ReleasedBytes != 4321 || saved.Retained || saved.ReleasedBytes != 4321 {
 				t.Fatalf("unexpected release %+v", released.Operation)
 			}
 			switchAbsent(t, r.original(path))
@@ -145,6 +156,35 @@ func TestReclaimRunRecoverRelease(t *testing.T) {
 				t.Fatal("new data was lost")
 			}
 			switchMust(t, probe(path))
+		})
+	}
+}
+
+func TestNetFreeGainBounded(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		free []uint64
+		want int64
+	}{
+		{"transient error and delayed blocks", []uint64{0, 900, 1000, 1050}, 50},
+		{"no gain", []uint64{900, 1000, 900, 900}, 0},
+		{"unavailable", []uint64{0, 0, 0, 0}, 0},
+		{"visible immediately", []uint64{1400}, 400},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var slept time.Duration
+			i := 0
+			got := netFreeGain(1000, func() (uint64, error) {
+				free := tt.free[i]
+				i++
+				if free == 0 {
+					return 0, errors.New("statfs unavailable")
+				}
+				return free, nil
+			}, func(delay time.Duration) { slept += delay })
+			if got != tt.want || i != len(tt.free) || slept <= 0 || slept > 400*time.Millisecond {
+				t.Fatalf("gain=%d samples=%d wait=%v", got, i, slept)
+			}
 		})
 	}
 }
