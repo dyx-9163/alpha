@@ -71,6 +71,32 @@ func TestSelectBundleDiscoversMySQLRPMs(t *testing.T) {
 	}
 }
 
+func TestMySQLUnitSupportsCloneRestart(t *testing.T) {
+	for _, version := range []string{"8.0.36", "8.4.13"} {
+		t.Run(version, func(t *testing.T) {
+			script, err := installStandaloneScript(InstallScriptRequest{Version: version})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, service, ok := strings.Cut(script, "\n[Service]\n")
+			service, _, end := strings.Cut(service, "\n[Install]\n")
+			if !ok || !end {
+				t.Fatal("missing systemd service section")
+			}
+			for _, line := range []string{
+				"Environment=MYSQLD_PARENT_PID=1",
+				"ExecStart=$MYSQL_BASE/bin/mysqld --defaults-file=$CONFIG_FILE",
+				"Restart=always",
+				"SuccessExitStatus=16",
+			} {
+				if !strings.Contains("\n"+service+"\n", "\n"+line+"\n") {
+					t.Errorf("missing MySQL restart directive %q", line)
+				}
+			}
+		})
+	}
+}
+
 func TestInstallerUploadsBundleAndRunsMySQLScript(t *testing.T) {
 	root := t.TempDir()
 	archive := filepath.Join(root, "mysql-aifar-8.0.36-official-bundle.tar")

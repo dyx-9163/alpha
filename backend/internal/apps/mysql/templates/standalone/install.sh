@@ -234,8 +234,11 @@ User=$MYSQL_USER
 Group=$MYSQL_USER
 WorkingDirectory=$INSTALL_ROOT
 Environment=LD_LIBRARY_PATH=$MYSQL_BASE/lib
+# systemd (PID 1) starts mysqld directly. CLONE uses SQL RESTART and exits 16.
+Environment=MYSQLD_PARENT_PID=1
 ExecStart=$MYSQL_BASE/bin/mysqld --defaults-file=$CONFIG_FILE
 Restart=always
+SuccessExitStatus=16
 RestartSec=3
 LimitNOFILE=65536
 
