@@ -18,7 +18,11 @@ var uninstallScriptTemplate string
 //go:embed templates/check.sh
 var checkScriptTemplate string
 
+//go:embed templates/prepare-db-wait.sh
+var prepareDBWait string
+
 var nacosScriptFuncs = template.FuncMap{
+	"prepareDBWait": func() string { return prepareDBWait },
 	"serviceExecutable": selinux.ServiceExecutable,
 	"shq":               installerkit.ShellQuote,
 }

@@ -616,7 +616,7 @@ func TestCompleteOutageStartsInnoDBClusterWithoutBackupMutation(t *testing.T) {
 		t.Fatal(err)
 	}
 	executableEvidence := remote.joinedExecutableEvidence()
-	if !strings.Contains(executableEvidence, "rebootClusterFromCompleteOutage") || !strings.Contains(executableEvidence, "rejoinInstance") {
+	if !strings.Contains(executableEvidence, "rebootClusterFromCompleteOutage") || !strings.Contains(executableEvidence, "replication_group_members") || strings.Contains(executableEvidence, "rejoinInstance") {
 		t.Fatalf("expected InnoDB Cluster start script to run, got: %s", executableEvidence)
 	}
 	for _, forbidden := range []string{"loadDump", "DROP DATABASE", "quarantine", "backup-manifest"} {

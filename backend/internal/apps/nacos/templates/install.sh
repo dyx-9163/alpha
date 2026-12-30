@@ -235,11 +235,18 @@ else
 fi
 
 echo "writing Nacos systemd unit"
+$SUDO chown -R "$SERVICE_USER:$SERVICE_USER" "$INSTALL_ROOT"
+{{if .Database.Enabled}}
+$SUDO runuser -u "$SERVICE_USER" -- sh -s -- "$INSTALL_ROOT" <<'PREPARE_DB_WAIT'
+{{prepareDBWait}}
+PREPARE_DB_WAIT
+{{end}}
 cat > "$WORK_DIR/$SERVICE_NAME.service" <<SERVICE
 [Unit]
 Description=AIFAR Nacos service
 After=network-online.target
-Wants=network-online.target
+{{if .Database.Enabled}}After=aifar-mysql.service aifar-mysql-router.service
+{{end}}Wants=network-online.target
 
 [Service]
 Type=forking
@@ -251,17 +258,18 @@ Environment=JVM_XMS=$JVM_XMS
 Environment=JVM_XMX=$JVM_XMX
 Environment=JVM_XMN=$JVM_XMN
 Environment="CUSTOM_NACOS_MEMORY=-Xms$JVM_XMS -Xmx$JVM_XMX -Xmn$JVM_XMN"
-ExecStart=$NACOS_HOME/bin/startup.sh -m $MODE
+{{if .Database.Enabled}}TimeoutStartSec=240
+ExecStartPre=$JDK_HOME/bin/java -Xmx48m -cp $NACOS_HOME/bin/aifar-db-wait:$NACOS_HOME/bin/aifar-db-wait/mysql.jar WaitDatabase $APP_PROPS
+{{end}}ExecStart=$NACOS_HOME/bin/startup.sh -m $MODE
 # Let systemd send SIGTERM only to this unit. The JVM can exit with 128 + SIGTERM.
 SuccessExitStatus=143
-Restart=on-failure
+Restart={{if .Database.Enabled}}always{{else}}on-failure{{end}}
 RestartSec=5
 LimitNOFILE=65536
 
 [Install]
 WantedBy=multi-user.target
 SERVICE
-$SUDO chown -R "$SERVICE_USER:$SERVICE_USER" "$INSTALL_ROOT"
 $SUDO install -m 0644 "$WORK_DIR/$SERVICE_NAME.service" "/etc/systemd/system/$SERVICE_NAME.service"
 
 echo "enabling and starting Nacos"

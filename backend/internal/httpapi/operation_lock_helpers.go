@@ -26,6 +26,15 @@ type operationLockSpec struct {
 var errMySQLClusterLockIdentity = errors.New("MySQL cluster mutation requires a raw clusterId")
 
 func (a *API) acquireTaskOperationLocks(w http.ResponseWriter, lang string, task store.Task, specs []operationLockSpec) ([]store.OperationLock, bool) {
+	locks, err := a.lockTaskOperations(task, specs)
+	if err != nil {
+		writeOperationLockError(w, lang, err)
+		return nil, false
+	}
+	return locks, true
+}
+
+func (a *API) lockTaskOperations(task store.Task, specs []operationLockSpec) ([]store.OperationLock, error) {
 	locks := make([]store.OperationLock, 0, len(specs))
 	seen := map[string]bool{}
 	for _, spec := range specs {
@@ -55,12 +64,11 @@ func (a *API) acquireTaskOperationLocks(w http.ResponseWriter, lang string, task
 		if err != nil {
 			a.releaseOperationLocks(locks)
 			_ = a.store.DeleteTask(task.ID)
-			writeOperationLockError(w, lang, err)
-			return nil, false
+			return nil, err
 		}
 		locks = append(locks, lock)
 	}
-	return locks, true
+	return locks, nil
 }
 
 func writeOperationLockError(w http.ResponseWriter, lang string, err error) {

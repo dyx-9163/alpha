@@ -42,6 +42,12 @@ func TestInstallNacosScriptRendersClusterConfig(t *testing.T) {
 		"label_service_executable",
 		"Environment=\"CUSTOM_NACOS_MEMORY=-Xms$JVM_XMS -Xmx$JVM_XMX -Xmn$JVM_XMN\"",
 		"ExecStart=$NACOS_HOME/bin/startup.sh -m $MODE",
+		"After=aifar-mysql.service aifar-mysql-router.service",
+		"ExecStartPre=$JDK_HOME/bin/java",
+		"WaitDatabase $APP_PROPS",
+		"SELECT @@global.read_only, @@global.super_read_only",
+		"SELECT 1 FROM config_info LIMIT 0",
+		"Restart=always",
 		"SuccessExitStatus=143",
 		"Nacos cluster mode requires MySQL database configuration",
 		"systemctl restart \"$SERVICE_NAME\"",
@@ -54,6 +60,9 @@ func TestInstallNacosScriptRendersClusterConfig(t *testing.T) {
 	}
 	if strings.Contains(script, "ExecStop=") {
 		t.Fatal("systemd must stop only its own Nacos processes")
+	}
+	if strings.Index(script, "ExecStartPre=") > strings.Index(script, "ExecStart=") || strings.Contains(script[strings.Index(script, "[Service]"):], "secret") {
+		t.Fatal("unit must wait for the configured DB without embedding credentials")
 	}
 	if strings.Contains(script, `if [ "$NACOS_USER" = "nacos" ] && [ "$NACOS_PASSWORD" = "nacos" ]; then`) {
 		t.Fatalf("default Nacos credentials must still be verified after install")
@@ -96,6 +105,9 @@ func TestInstallNacosScriptAllowsLocalStandaloneStorage(t *testing.T) {
 		if !strings.Contains(script, expected) {
 			t.Fatalf("standalone local storage script should contain %q", expected)
 		}
+	}
+	if strings.Contains(script, "WaitDatabase") || strings.Contains(script, "ExecStartPre=") || !strings.Contains(script, "Restart=on-failure") {
+		t.Fatal("local storage must not depend on MySQL or JDBC")
 	}
 	if !strings.Contains(script, "NACOS_USER='ops'") || !strings.Contains(script, "NACOS_PASSWORD='Nacos.123'") {
 		t.Fatalf("script should render custom Nacos credentials")

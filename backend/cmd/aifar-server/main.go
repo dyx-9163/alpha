@@ -4,7 +4,10 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
+	"os"
+	"strings"
 	"time"
 
 	"aifar-deployment/backend/internal/adapter"
@@ -131,10 +134,26 @@ func main() {
 	collectorManager.Start(context.Background())
 	api := httpapi.NewWithRealtime(cfg, db, tasks, events)
 	api.StartRetentionScheduler(context.Background())
+	listener, err := net.Listen("tcp", cfg.Addr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if id := strings.TrimSpace(os.Getenv("AIFAR_MYSQL_BOOT_CLUSTER_ID")); id != "" {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+			defer cancel()
+			taskID, err := api.StartMySQLOnBoot(ctx, id)
+			if err != nil {
+				log.Printf("MySQL boot recovery not submitted: %v", err)
+				return
+			}
+			log.Printf("MySQL boot recovery task: %s", taskID)
+		}()
+	}
 
 	log.Printf("AIFAR listening on %s", cfg.Addr)
 	log.Printf("static=%s resources=%s database=%s", cfg.StaticDir, cfg.ResourceDir, cfg.DatabasePath)
-	if err := http.ListenAndServe(cfg.Addr, api.Router()); err != nil {
+	if err := http.Serve(listener, api.Router()); err != nil {
 		log.Fatal(err)
 	}
 }

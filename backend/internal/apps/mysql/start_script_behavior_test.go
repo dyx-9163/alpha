@@ -37,6 +37,31 @@ func TestInnoDBClusterStartRejectsDivergentGTIDSetsBeforeMutation(t *testing.T) 
 	}
 }
 
+func TestClusterRecoveryChecksViewsBeforeAndAfterMutation(t *testing.T) {
+	for _, tt := range []struct {
+		state             string
+		success, mutation bool
+	}{
+		{"healthy", true, false},
+		{"mixed", false, false},
+		{"unreachable", false, false},
+		{"duplicate", false, false},
+		{"late", true, true},
+		{"stuck", false, true},
+		{"split", false, true},
+	} {
+		t.Run(tt.state, func(t *testing.T) {
+			t.Setenv("AIFAR_TEST_GR_STATE", tt.state)
+			r := runInnoDBClusterStartJavaScript(t, map[string]string{
+				"10.0.0.1": "equal", "10.0.0.2": "equal", "10.0.0.3": "equal",
+			})
+			if (r.err == nil) != tt.success || strings.Contains(r.output, "MUTATION ") != tt.mutation {
+				t.Fatalf("unexpected recovery result: %v\n%s", r.err, r.output)
+			}
+		})
+	}
+}
+
 type startJavaScriptResult struct {
 	output string
 	err    error
@@ -69,20 +94,34 @@ func runInnoDBClusterStartJavaScript(t *testing.T, gtids map[string]string) star
 	}
 	harness := `
 const fixtureGTIDs = JSON.parse(process.env.AIFAR_TEST_GTIDS);
+const state = process.env.AIFAR_TEST_GR_STATE;
+let recovered = false, sleeps = 0;
 let currentHost = '';
 globalThis.os = {
+  sleep: () => { sleeps++; },
   loadTextFile: () => JSON.stringify({
     version: 1,
     connections: Object.keys(fixtureGTIDs).map((host) => ({host, port: 3306, user: 'root', password: 'test-only'}))
   })
 };
 globalThis.shell = {
-  connect: (connection) => { currentHost = connection.host; }
+  options: {},
+  connect: (connection) => {
+    currentHost = connection.host;
+    if (state === 'unreachable' && currentHost.endsWith('.2')) throw new Error('member down');
+  }
 };
 globalThis.session = {
   runSql: (sql, args) => {
     let rows;
-    if (sql.indexOf('@@GLOBAL.gtid_executed') >= 0) {
+    if (sql.includes('@@server_uuid')) {
+      rows = [[state === 'duplicate' ? 'same' : currentHost]];
+    } else if (sql.includes('replication_group_members')) {
+      const online = state === 'healthy' || (state === 'mixed' && currentHost.endsWith('.1')) ||
+        (recovered && state !== 'stuck' && (state !== 'late' || sleeps > 0));
+      const primary = state === 'split' ? currentHost : '10.0.0.1';
+      rows = online ? Object.keys(fixtureGTIDs).sort().map(h => [h + '/ONLINE/' + (h === primary ? 'PRIMARY' : 'SECONDARY')]) : [[currentHost + '/OFFLINE/']];
+    } else if (sql.indexOf('@@GLOBAL.gtid_executed') >= 0) {
       rows = [[fixtureGTIDs[currentHost]]];
     } else if (sql.indexOf('GTID_SUBSET') >= 0) {
       rows = [[args[0] === args[1] ? 1 : 0]];
@@ -102,7 +141,9 @@ globalThis.dba = {
       return;
     }
     process.stdout.write('MUTATION ' + currentHost + '\n');
-    return { rejoinInstance: () => {}, status: () => {} };
+    if (shell.options.useWizards !== false) throw new Error('noninteractive shell required');
+    recovered = true;
+    return { rejoinInstance: () => { throw new Error('redundant rejoin'); } };
   }
 };
 `

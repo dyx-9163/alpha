@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"aifar-deployment/backend/internal/apps/registry"
+	"aifar-deployment/backend/internal/auditkit"
 	"aifar-deployment/backend/internal/i18n"
 	"aifar-deployment/backend/internal/store"
 	"aifar-deployment/backend/internal/worker"
@@ -144,12 +145,27 @@ func (a *API) startMySQLCluster(w http.ResponseWriter, r *http.Request) {
 		instances = append(instances, instance)
 	}
 
+	task, code, err := a.queueMySQLClusterStart(r.Context(), clusterModule, instances, servers, lang, currentUser(r).Username)
+	switch code {
+	case "MYSQL_CLUSTER_START_PLAN_FAILED":
+		writeError(w, http.StatusBadRequest, code, err.Error(), map[string]any{"instances": ids})
+	case "MYSQL_CLUSTER_START_PLAN_STORE_FAILED":
+		writeError(w, http.StatusInternalServerError, code, err.Error(), map[string]any{"instances": ids})
+	case "MYSQL_BACKUP_CLUSTER_UNHEALTHY":
+		writeError(w, http.StatusConflict, code, i18n.MySQLBackupErrorText(lang, code), nil)
+	case "OPERATION_LOCK_FAILED":
+		writeOperationLockError(w, lang, err)
+	default:
+		respondTask(w, task, err)
+	}
+}
+
+func (a *API) queueMySQLClusterStart(ctx context.Context, clusterModule registry.ClusterStartModule, instances []store.AppInstance, servers []store.Server, lang, actor string) (store.Task, string, error) {
 	targets := make([]string, 0, len(servers))
 	for _, server := range servers {
 		targets = append(targets, server.ID)
 	}
 	target := strings.Join(targets, ",")
-	actor := currentUser(r).Username
 	clusterReq := registry.ClusterStartRequest{
 		Instances:       instances,
 		Servers:         servers,
@@ -157,30 +173,26 @@ func (a *API) startMySQLCluster(w http.ResponseWriter, r *http.Request) {
 		Actor:           actor,
 		DefaultPassword: a.cfg.DefaultPassword,
 	}
-	plan, err := clusterModule.PlanClusterStart(r.Context(), clusterReq)
+	plan, err := clusterModule.PlanClusterStart(ctx, clusterReq)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "MYSQL_CLUSTER_START_PLAN_FAILED", err.Error(), map[string]any{"instances": ids})
-		return
+		return store.Task{}, "MYSQL_CLUSTER_START_PLAN_FAILED", err
 	}
 	taskType := "database.mysql.cluster.start"
 	task, err := a.store.CreateTask(store.Task{Type: taskType, Target: target, Status: "pending", CreatedBy: actor})
 	if err != nil {
-		respondTask(w, task, err)
-		return
+		return task, "", err
 	}
 	if err := a.storeInstallPlanOrDelete(task.ID, plan); err != nil {
-		writeError(w, http.StatusInternalServerError, "MYSQL_CLUSTER_START_PLAN_STORE_FAILED", err.Error(), map[string]any{"instances": ids})
-		return
+		return task, "MYSQL_CLUSTER_START_PLAN_STORE_FAILED", err
 	}
 	lockSpecs, lockErr := validatedAppMutationOperationLockSpecs("mysql-cluster-start", instances)
 	if lockErr != nil {
 		_ = a.store.DeleteTask(task.ID)
-		writeError(w, http.StatusConflict, "MYSQL_BACKUP_CLUSTER_UNHEALTHY", i18n.MySQLBackupErrorText(lang, "MYSQL_BACKUP_CLUSTER_UNHEALTHY"), nil)
-		return
+		return task, "MYSQL_BACKUP_CLUSTER_UNHEALTHY", lockErr
 	}
-	locks, ok := a.acquireTaskOperationLocks(w, lang, task, lockSpecs)
-	if !ok {
-		return
+	locks, err := a.lockTaskOperations(task, lockSpecs)
+	if err != nil {
+		return task, "OPERATION_LOCK_FAILED", err
 	}
 	task, err = a.tasks.StartExistingWithLanguage(task, lang, func(ctx context.Context, log worker.Logger) error {
 		log.Info(i18n.Text(lang, "api.mysqlClusterStartRequested"), target)
@@ -198,11 +210,10 @@ func (a *API) startMySQLCluster(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		a.releaseOperationLocks(locks)
+	} else {
+		_ = auditkit.Record(a.store, auditkit.Event{Actor: actor, Action: taskType, Target: target, Status: "running", Message: task.ID})
 	}
-	if err == nil {
-		a.audit(r, taskType, target, "running", task.ID)
-	}
-	respondTask(w, task, err)
+	return task, "", err
 }
 
 func (a *API) storageInstances(w http.ResponseWriter, r *http.Request) {
