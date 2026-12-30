@@ -17,7 +17,7 @@
 
 单独替换 Panel 二进制不会改写既有 systemd 单元。在有维护窗口时才为已有节点单独部署探针。标准安装目录示例使用本仓库的 `backend/internal/apps/nacos/templates/prepare-db-wait.sh`，以服务用户运行 `runuser -u aifar-nacos -- sh prepare-db-wait.sh /aifar/apps/nacos`。需具备配套 JDK 的 jar 和 javac 以及 Nacos 发行包内唯一的 MySQL Connector/J。脚本可通过标准输入传给服务用户执行。
 
-为 aifar-nacos.service 增加单独的 systemd 配置片段，按实际路径替换下列示例。
+为 aifar-nacos.service 增加单独的 systemd 配置片段，按实际路径和原有启动模式替换下列示例。外接数据库的单机模式保留 `-m standalone`。启动包装脚本校验 Java 可执行文件并把进程号交给 systemd，避免后台写日志时识别错主进程。
 
 ```ini
 [Unit]
@@ -26,6 +26,11 @@ After=aifar-mysql.service aifar-mysql-router.service
 [Service]
 TimeoutStartSec=240
 ExecStartPre=/aifar/apps/nacos/jdk/bin/java -Xmx48m -cp /aifar/apps/nacos/nacos/bin/aifar-db-wait:/aifar/apps/nacos/nacos/bin/aifar-db-wait/mysql.jar WaitDatabase /aifar/apps/nacos/nacos/conf/application.properties
+RuntimeDirectory=aifar-nacos
+RuntimeDirectoryMode=0750
+PIDFile=/run/aifar-nacos/main.pid
+ExecStart=
+ExecStart=/bin/bash /aifar/apps/nacos/nacos/bin/aifar-start.sh -m cluster
 Restart=always
 ```
 

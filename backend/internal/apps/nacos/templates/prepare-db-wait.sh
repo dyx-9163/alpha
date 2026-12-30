@@ -53,4 +53,24 @@ JAVA
   mkdir -p "$dest"
   install -m 0644 "$driver" "$dest/mysql.jar"
   install -m 0644 WaitDatabase.class "$dest/WaitDatabase.class"
+  cat > aifar-start.sh <<'LAUNCH'
+#!/bin/bash
+# Keep $0 in the vendor bin directory so startup.sh resolves BASE_DIR.
+: "${RUNTIME_DIRECTORY:?}" "${JAVA_HOME:?}"
+aifar_java="$JAVA_HOME/bin/java"
+source "$(dirname "$0")/startup.sh" "$@" || exit 1
+# The vendor script backgrounds both a log write and nohup java, in that order.
+pid=$!
+[[ "$pid" =~ ^[1-9][0-9]*$ ]] || exit 1
+for ((i=0; i<100; i++)); do
+    if [[ /proc/$pid/exe -ef "$aifar_java" ]]; then
+        printf '%s\n' "$pid" > "$RUNTIME_DIRECTORY/main.pid" || exit 1
+        exit 0
+    fi
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.1
+done
+exit 1
+LAUNCH
+  install -m 0644 aifar-start.sh "$home/bin/aifar-start.sh"
 )

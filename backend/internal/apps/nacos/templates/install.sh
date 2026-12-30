@@ -260,8 +260,12 @@ Environment=JVM_XMN=$JVM_XMN
 Environment="CUSTOM_NACOS_MEMORY=-Xms$JVM_XMS -Xmx$JVM_XMX -Xmn$JVM_XMN"
 {{if .Database.Enabled}}TimeoutStartSec=240
 ExecStartPre=$JDK_HOME/bin/java -Xmx48m -cp $NACOS_HOME/bin/aifar-db-wait:$NACOS_HOME/bin/aifar-db-wait/mysql.jar WaitDatabase $APP_PROPS
-{{end}}ExecStart=$NACOS_HOME/bin/startup.sh -m $MODE
-# Let systemd send SIGTERM only to this unit. The JVM can exit with 128 + SIGTERM.
+RuntimeDirectory=aifar-nacos
+RuntimeDirectoryMode=0750
+PIDFile=/run/aifar-nacos/main.pid
+ExecStart=/bin/bash $NACOS_HOME/bin/aifar-start.sh -m $MODE
+{{else}}ExecStart=$NACOS_HOME/bin/startup.sh -m $MODE
+{{end}}# Let systemd send SIGTERM only to this unit. The JVM can exit with 128 + SIGTERM.
 SuccessExitStatus=143
 Restart={{if .Database.Enabled}}always{{else}}on-failure{{end}}
 RestartSec=5
