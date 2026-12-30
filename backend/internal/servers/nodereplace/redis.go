@@ -3,6 +3,7 @@ package nodereplace
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net"
 	"path"
 	"regexp"
@@ -132,12 +133,18 @@ func (work replacement) replaceRedis(ctx context.Context, log installerkit.Logge
 		if err := installer.Install(ctx, p.target, work.redisBundle, port, work.redisSecret, safeLog); err != nil {
 			return errRedis
 		}
+		if err := work.applySettings(ctx, "redis"); err != nil {
+			return err
+		}
 		if err := installer.ConfigureSentinelNode(ctx, p.target, redis.SentinelNodeConfig{
 			Version: work.redisBundle.Version, InstallRoot: installerkit.InstallRoot(p.target.DeployDir, "redis"),
 			RedisPort: port, SentinelPort: sentinelPort, Password: work.redisSecret, MasterName: old.text("masterName"),
 			MasterHost: primary.Host, MasterPort: port, Quorum: 2, Role: "replica",
 		}, safeLog); err != nil {
 			return errRedis
+		}
+		if err := work.configureSentinel(ctx, sentinelPort, old.text("masterName")); err != nil {
+			return err
 		}
 	}
 	if err := work.waitRedisReplica(ctx, primary, port, time.Hour); err != nil {
@@ -149,6 +156,11 @@ func (work replacement) replaceRedis(ctx context.Context, log installerkit.Logge
 		return work.redisSentinelsReady(check, servers, sentinelPort, masterName, primary, port, false)
 	}); err != nil {
 		return err
+	}
+	for _, app := range []string{"redis", "sentinel"} {
+		if err := work.verifyConfig(ctx, app); err != nil {
+			return err
+		}
 	}
 	current, err := work.redisPrimary(ctx)
 	if err != nil || current.ID != primary.ID {
@@ -164,6 +176,9 @@ func (work replacement) replaceRedis(ctx context.Context, log installerkit.Logge
 			return err
 		}
 	} else {
+		if err := work.verifyRedisSettings(ctx, port); err != nil {
+			return err
+		}
 		oldRole := parseRedisInfo(oldInfo)
 		if oldRole["role"] != "slave" || oldRole["master_host"] != primary.Host {
 			return errRedis
@@ -193,6 +208,42 @@ func (work replacement) replaceRedis(ctx context.Context, log installerkit.Logge
 		}); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// CONFIG GET normalizes byte units and compound save schedules. Check only
+// explicitly portable settings, never request passwords or ACLs.
+func (work replacement) verifyRedisSettings(ctx context.Context, port int) error {
+	args := []string{"CONFIG", "GET"}
+	for _, key := range slices.Sorted(maps.Keys(work.config.redis)) {
+		name, _, _ := strings.Cut(key, " ")
+		if args[len(args)-1] != name {
+			args = append(args, name)
+		}
+	}
+	var reference map[string]string
+	for _, s := range []store.Server{work.plan.source, work.plan.target} {
+		output, err := work.redisCLI(ctx, s, port, args...)
+		if err != nil {
+			return work.mismatch("redis", "CONFIG GET")
+		}
+		// redisCLI trims the trailing newline of an empty final value.
+		fields := strings.Split(output, "\n")
+		if len(fields)%2 != 0 {
+			fields = append(fields, "")
+		}
+		values := make(map[string]string)
+		for i := 0; i < len(fields); i += 2 {
+			values[fields[i]] = fields[i+1]
+		}
+		for _, k := range args[2:] {
+			value, ok := values[k]
+			if !ok || reference != nil && reference[k] != value {
+				return work.mismatch("redis", k)
+			}
+		}
+		reference = values
 	}
 	return nil
 }

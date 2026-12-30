@@ -303,7 +303,7 @@ func (s Service) Run(ctx context.Context, expected Plan, lang string, log worker
 				p.servers[id] = full
 			}
 			p.source, p.target = p.servers[sourceID], p.servers[targetID]
-			prepared, err = s.preflight(ctx, p, log)
+			prepared, err = s.preflight(ctx, p, lang, log)
 			return err
 		},
 		"mysql-router": func() error { return prepared.prepareRouter(ctx, log) },
@@ -321,6 +321,11 @@ func (s Service) Run(ctx context.Context, expected Plan, lang string, log worker
 			}
 			if err := prepared.mysql(ctx, "verify", log); err != nil {
 				return errMySQL
+			}
+			for _, app := range []string{"mysql", "redis", "sentinel", "nacos"} {
+				if err := prepared.verifyConfig(ctx, app); err != nil {
+					return err
+				}
 			}
 			if !log.TryEnterCommit() {
 				return context.Canceled
@@ -357,7 +362,7 @@ func (s Service) Run(ctx context.Context, expected Plan, lang string, log worker
 }
 
 func replacementError(lang string, err error) string {
-	for _, known := range []error{ErrTarget, ErrScope, ErrBundle, errTargetInUse, errDatabase, errMySQL, errRouter, errNacos, errRedis, errStop, errIdentity} {
+	for _, known := range []error{ErrTarget, ErrScope, ErrBundle, errTargetInUse, errDatabase, errMySQL, errRouter, errNacos, errRedis, errStop, errIdentity, errConfig} {
 		if errors.Is(err, known) {
 			return i18n.Text(lang, known.Error())
 		}
@@ -390,10 +395,11 @@ type replacement struct {
 	nacosJVM    [3]string
 	redisSecret string
 	redisMaster string
+	config      inheritance
 }
 
-func (s Service) preflight(ctx context.Context, p Plan, log worker.Logger) (replacement, error) {
-	work := replacement{Service: s, plan: p}
+func (s Service) preflight(ctx context.Context, p Plan, lang string, log worker.Logger) (replacement, error) {
+	work := replacement{Service: s, plan: p, config: inheritance{log: log, lang: lang}}
 	resources, err := s.data.ListResources()
 	if err != nil {
 		return work, err
@@ -434,7 +440,7 @@ func (s Service) preflight(ctx context.Context, p Plan, log worker.Logger) (repl
 	if err := work.checkNacosHealth(ctx); err != nil {
 		return work, err
 	}
-	if work.nacosJVM, err = work.nacosMemory(ctx); err != nil {
+	if work.nacosJVM, err = work.nacosMemory(ctx, p.source); err != nil {
 		return work, err
 	}
 	credential, err := s.data.GetBoundCredential(p.redis.old.instance.ID, "redis", true)
@@ -444,6 +450,9 @@ func (s Service) preflight(ctx context.Context, p Plan, log worker.Logger) (repl
 	work.redisSecret = credential.Secret["password"]
 	primary, err := work.redisPrimary(ctx)
 	if err != nil {
+		return work, err
+	}
+	if err := work.collectSettings(ctx); err != nil {
 		return work, err
 	}
 	work.redisMaster = primary.Host

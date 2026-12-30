@@ -35,6 +35,18 @@ func TestFinalReplacementCheckCannotReconfigureCluster(t *testing.T) {
 	}
 }
 
+func TestReplacementComparesEffectiveTuningBeforeRetiringSource(t *testing.T) {
+	check := strings.Index(mysqlReplacementShell, "String(a[0]) !== String(b[0])")
+	if check < 0 || check > strings.Index(mysqlReplacementShell, "cluster.removeInstance(") || check < strings.Index(mysqlReplacementShell, "cluster.addInstance(") {
+		t.Fatal("effective tuning must be verified between clone and retirement")
+	}
+	for _, part := range []string{"VARIABLE_NAME = ?", "source.runSql(sql, [variable])", "replica.runSql(sql, [variable])", "source.close()"} {
+		if !strings.Contains(mysqlReplacementShell, part) {
+			t.Fatalf("missing tuning guard %q", part)
+		}
+	}
+}
+
 func TestReplacementShellCompatibility(t *testing.T) {
 	for _, unsupported := range []string{"Object.entries(set.topology)", "interactive:", "waitRecovery:"} {
 		if strings.Contains(mysqlReplacementShell, unsupported) {

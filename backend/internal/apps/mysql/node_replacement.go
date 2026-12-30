@@ -18,8 +18,9 @@ type ReplacementMember struct {
 }
 
 type ReplacementRoutes struct {
-	Retained []string `json:"retained"`
-	Target   string   `json:"target"`
+	Retained   []string `json:"retained"`
+	Target     string   `json:"target"`
+	TuningKeys []string `json:"tuningKeys,omitempty"`
 }
 
 // ReplaceSecondary joins and verifies the replacement before removing the old
@@ -153,6 +154,20 @@ if (phase === 'finish' || phase === 'verify') {
     if (phase === 'verify') {
       const local = replica.runSql('SELECT MEMBER_ROLE, MEMBER_STATE FROM performance_schema.replication_group_members WHERE MEMBER_ID = @@GLOBAL.server_uuid').fetchOne();
       if (!local || local[0] !== 'SECONDARY' || local[1] !== 'ONLINE') throw new Error('Replacement is not an online secondary');
+    }
+    // Compare effective values after clone/restart, before removing the old
+    // secondary. Never interpolate a setting name or log a setting value.
+    if (phase === 'finish' && members[old] && routers.tuningKeys) {
+      const source = classic.getSession(options[2]);
+      try {
+        const sql = 'SELECT VARIABLE_VALUE FROM performance_schema.global_variables WHERE VARIABLE_NAME = ?';
+        for (const key of routers.tuningKeys) {
+          const variable = key === 'default_time_zone' ? 'time_zone' : key;
+          const a = source.runSql(sql, [variable]).fetchOne();
+          const b = replica.runSql(sql, [variable]).fetchOne();
+          if (!a || !b || String(a[0]) !== String(b[0])) throw new Error('MySQL tuning mismatch: ' + key);
+        }
+      } finally { source.close(); }
     }
     if (Number(replica.runSql('SELECT WAIT_FOR_EXECUTED_GTID_SET(?, 120)', [gtid]).fetchOne()[0]) !== 0) {
       throw new Error('MySQL replacement has not caught up');

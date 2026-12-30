@@ -43,9 +43,10 @@ func (work replacement) nacosProperties(ctx context.Context) ([]byte, error) {
 	p := work.plan
 	var source []byte
 	for _, server := range append([]store.Server{p.source}, work.nacosRetained()...) {
-		file := nacosConfig(server, "application.properties")
-		output, err := work.run(ctx, server, "set -eu; test -f "+quote(file)+"; test ! -L "+quote(file)+
-			"; test \"$(wc -c < "+quote(file)+")\" -le 1048576; cat "+quote(file), errDatabase)
+		output, err := work.readSettings(ctx, server, "nacos", "nacos/conf/application.properties", false)
+		if server.ID == p.source.ID {
+			output = portableProperties(output)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -57,6 +58,32 @@ func (work replacement) nacosProperties(ctx context.Context) ([]byte, error) {
 		}
 	}
 	return source, nil
+}
+
+// Use file-based discovery on the new node; do not pin the old address.
+func portableProperties(raw string) string {
+	var out strings.Builder
+	skip, continued := false, false
+	for _, line := range strings.SplitAfter(raw, "\n") {
+		text := strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+		if !continued {
+			key := strings.TrimSpace(text)
+			if i := strings.IndexAny(key, "=: \t"); i >= 0 {
+				key = key[:i]
+			}
+			switch key {
+			case "nacos.inetutils.ip-address", "nacos.server.ip", "nacos.member.list", "server.address":
+				skip = true
+			default:
+				skip = false
+			}
+		}
+		if !skip {
+			out.WriteString(line)
+		}
+		continued = (len(text)-len(strings.TrimRight(text, "\\")))%2 == 1
+	}
+	return out.String()
 }
 
 func validNacosProperties(text, oldHost, dbHost string, dbPort int, dbName string) bool {
@@ -188,6 +215,9 @@ func (work replacement) replaceNacos(ctx context.Context, log installerkit.Logge
 			return errNacos
 		}
 	}
+	if err := work.verifyConfig(ctx, "nacos"); err != nil {
+		return err
+	}
 	if !completing {
 		for _, server := range append(slices.Clone(retained), p.source) {
 			if err := work.writeNacosMembers(ctx, server, joined); err != nil {
@@ -211,9 +241,9 @@ func (work replacement) replaceNacos(ctx context.Context, log installerkit.Logge
 
 var nacosMemoryValue = regexp.MustCompile(`^[1-9][0-9]*[kKmMgG]$`)
 
-func (work replacement) nacosMemory(ctx context.Context) ([3]string, error) {
+func (work replacement) nacosMemory(ctx context.Context, server store.Server) ([3]string, error) {
 	var memory [3]string
-	value, err := work.run(ctx, work.plan.source, "systemctl show -p Environment --value aifar-nacos", errNacos)
+	value, err := work.run(ctx, server, "systemctl show -p Environment --value aifar-nacos", errNacos)
 	if err != nil {
 		return memory, err
 	}

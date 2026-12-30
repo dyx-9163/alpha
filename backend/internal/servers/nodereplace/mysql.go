@@ -2,7 +2,9 @@ package nodereplace
 
 import (
 	"context"
+	"maps"
 	"net"
+	"slices"
 	"strconv"
 
 	"aifar-deployment/backend/internal/apps/mysql"
@@ -12,6 +14,7 @@ import (
 func (work replacement) mysql(ctx context.Context, phase string, log installerkit.Logger) error {
 	p := work.plan
 	var routes mysql.ReplacementRoutes
+	routes.TuningKeys = slices.Sorted(maps.Keys(work.config.mysql))
 	for _, router := range p.routers {
 		routes.Retained = append(routes.Retained, router.text("endpoint"))
 	}
@@ -33,6 +36,12 @@ func (work replacement) replaceMySQL(ctx context.Context, log installerkit.Logge
 		if err := work.mysql(ctx, "install", log); err != nil {
 			return errMySQL
 		}
+		if err := work.applySettings(ctx, "mysql"); err != nil {
+			return err
+		}
+	}
+	if err := work.verifyConfig(ctx, "mysql"); err != nil {
+		return err
 	}
 	if err := work.mysql(ctx, "finish", log); err != nil {
 		return errMySQL

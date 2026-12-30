@@ -481,7 +481,13 @@ func (f *fakeRemote) Run(_ context.Context, server store.Server, command string)
 		result.Stdout = "JAVA_HOME=/aifar/jdk JVM_XMS=512m JVM_XMX=768m JVM_XMN=256m"
 	case strings.HasPrefix(command, "cat ") && strings.Contains(command, "cluster.conf"):
 		result.Stdout = f.nacosFiles[server.ID]
-	case strings.Contains(command, "wc -c") && strings.Contains(command, "application.properties"):
+	case strings.Contains(command, "/conf/my.cnf"):
+		result.Stdout = "[mysqld]\nmax_connections=500\n"
+	case strings.Contains(command, "/conf/redis.conf"):
+		result.Stdout = "maxmemory 256mb\n"
+	case strings.Contains(command, "/conf/sentinel.conf"):
+		result.Stdout = "sentinel monitor mymaster 10.0.0.1 6379 2\n"
+	case strings.Contains(command, "stat -c") && strings.Contains(command, "application.properties"):
 		result.Stdout = "db.num=1\ndb.url.0=jdbc:mysql://10.0.0.1:3306/nacos\ndb.password.0=" + fakeSecret + "\n"
 	case strings.Contains(command, "marker="):
 		result.Stdout = "fresh"
@@ -551,6 +557,8 @@ func (f *fakeRemote) RunWithInput(_ context.Context, server store.Server, comman
 		result.Stdout = string(data)
 	case strings.Contains(command, "cluster.conf"):
 		f.nacosFiles[server.ID] = string(input)
+	case strings.Contains(command, "'CONFIG' 'GET'"):
+		result.Stdout = "maxmemory\n268435456\n"
 	case strings.Contains(command, "'INFO' 'replication'"):
 		if f.redisStopped && server.ID == "s1" && f.failFinalComponent == "redis" {
 			return result, errRedis
